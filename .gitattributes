@@ -1,0 +1,10 @@
+# 줄바꿈을 LF로 통일 (Windows/Linux/Mac, Docker 공용)
+* text=auto eol=lf
+
+# 바이너리는 변환하지 않음
+*.pkl binary
+*.joblib binary
+*.h5 binary
+*.pt binary
+*.png binary
+*.jpg binary
