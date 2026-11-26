@@ -1,5 +1,15 @@
 # wafers-core
 ML, API
 
-### Conda 환경 세팅
-- envrionment.yml 파일 있는 폴더(wafers-core)에서 `conda env create -f environment.yaml` 명령어 실행 -> 자동으로 `wafers`라는 가상환경생기고 python 3.12 + pandas + numpy + scikit-learn + Jupyter Notebook + matplotlib + seaborn + ipykernel 라이브러리 설치
+## Conda 환경 세팅
+`wafers-core` 폴더에서 아래 명령어를 실행합니다. (Windows는 Anaconda Prompt 사용)
+
+```
+conda env create -f environment.yml
+conda activate wafers
+```
+
+- `wafers`라는 가상환경이 Python 3.12로 만들어지고, `requirements.txt`의 라이브러리가 자동으로 설치됩니다.
+- 설치되는 라이브러리: numpy, pandas, scikit-learn, matplotlib, seaborn, notebook, ipykernel, fastapi, uvicorn
+- 이미 `wafers` 환경이 있다면 `conda env update -f environment.yml`로 갱신합니다.
+- 라이브러리를 추가하거나 버전을 바꿀 때는 `requirements.txt`만 수정합니다.
