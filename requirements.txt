@@ -1,0 +1,17 @@
+# wafers-core: 직접 사용하는 패키지만 버전 고정 (Python 3.12)
+# 설치: pip install -r requirements.txt
+
+# --- Data / ML ---
+numpy==2.5.5
+pandas==3.1.1
+scikit-learn==1.9.1
+
+# --- Visualization / Notebook ---
+matplotlib==3.11.2
+seaborn==0.13.2
+notebook==7.6.5
+ipykernel==7.4.0
+
+# --- API ---
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
