@@ -1,0 +1,169 @@
+# 개발 환경 세팅 매뉴얼
+
+git clone부터 가상환경 구성, Docker(PostgreSQL + API) 기동, API 테스트까지의 절차입니다.
+Windows + Docker Desktop 설치 완료를 전제로 합니다. 명령어는 PowerShell 또는 Anaconda Prompt 기준입니다.
+
+## 버전
+
+### v1.0.0 (26/11/30)
+- 최초 작성
+- Git clone, conda 가상환경(`wafers`) 세팅
+- `.env` 생성, Docker Compose로 DB + API 기동
+- API 테스트 (health, ingest, readings, 더미 데이터 적재)
+- 종료/초기화 방법, 트러블슈팅
+
+> 매뉴얼을 수정할 때는 이 문단 맨 위에 새 버전(`vX.Y.Z (YY/MM/DD)`)을 추가하고 작업 내용을 적습니다.
+
+---
+
+## 0. 사전 준비
+
+아래 명령이 모두 버전을 출력해야 합니다. **Docker Desktop 앱은 실행 중**(좌측 하단 Engine running)이어야 합니다.
+
+```powershell
+git --version
+conda --version
+docker --version
+docker compose version
+```
+
+## 1. 레포 받기 (Clone)
+
+```powershell
+git clone https://github.com/posco-knda-da3-wafers/wafers-core.git
+cd wafers-core
+git checkout develop
+```
+
+- 작업은 `develop`에서 `feat/이름/작업명` 브랜치를 만들어 진행하고, PR 대상(base)은 `develop`입니다.
+  ```powershell
+  git checkout -b feat/이름/작업명
+  ```
+
+## 2. Conda 가상환경 세팅
+
+`wafers-core` 폴더에서 실행합니다. (Anaconda Prompt 권장)
+
+```powershell
+conda env create -f environment.yml
+conda activate wafers
+```
+
+- Python 3.12 환경 `wafers`가 만들어지고 `requirements.txt`의 라이브러리가 함께 설치됩니다.
+- 라이브러리가 바뀌었을 때 갱신: `conda env update -f environment.yml --prune`
+- VS Code: 우측 하단(또는 `Ctrl+Shift+P` → *Python: Select Interpreter*)에서 `wafers`를 선택합니다.
+
+## 3. .env 파일 만들기
+
+DB 비밀번호와 포트 설정 파일입니다. `.env`는 Git에 올라가지 않으니 **커밋하지 마세요.**
+
+```powershell
+copy .env.example .env
+```
+
+`.env`를 열어 값을 수정합니다.
+
+| 항목 | 설명 |
+|---|---|
+| `POSTGRES_PASSWORD` | `change_me`를 본인이 쓸 비밀번호로 변경 |
+| `DB_PORT` | 내 PC의 5432가 이미 사용 중이면 `5433` 등으로 변경 |
+| `API_PORT` | 내 PC의 8000이 이미 사용 중이면 변경 (이후 주소의 8000도 같이 바꿔서 접속) |
+
+> DB 데이터는 각자 PC의 Docker 볼륨에 저장되므로 팀원끼리 비밀번호가 달라도 됩니다.
+
+## 4. Docker로 DB + API 실행
+
+```powershell
+docker compose up -d --build
+```
+
+첫 실행은 이미지 다운로드/빌드로 몇 분 걸릴 수 있습니다. 상태 확인:
+
+```powershell
+docker compose ps
+```
+
+- `wafers-db`: `healthy`, `wafers-api`: `running`(Up)이면 정상입니다.
+- 로그 보기: `docker compose logs -f api` (종료는 `Ctrl+C`)
+- `api/app` 코드를 수정하면 자동 반영(`--reload`)되어 재빌드가 필요 없습니다.
+- `api/requirements.txt`를 수정했을 때만 `docker compose up -d --build`를 다시 실행합니다.
+
+## 5. API 테스트
+
+아래 주소의 포트는 `.env`의 `API_PORT`(기본 8000) 기준입니다.
+
+### 5-1. 브라우저 (Swagger UI)
+
+http://localhost:8000/docs 에서 각 API를 펼쳐 **Try it out → Execute**로 바로 실행할 수 있습니다.
+
+### 5-2. 서버/DB 상태 확인
+
+```powershell
+curl.exe http://localhost:8000/health
+curl.exe http://localhost:8000/health/db
+```
+
+기대 결과:
+
+```json
+{"status":"good"}
+{"status":"ok","database":"connected"}
+```
+
+### 5-3. 데이터 1건 저장 (POST /ingest)
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/ingest `
+  -ContentType "application/json" `
+  -Body '{"equipment_id":1,"temperature":62.5,"pressure":20.3,"rf_power":500.0}'
+```
+
+- 필수: `equipment_id`(정수), `temperature`, `pressure`, `rf_power`(실수)
+- 선택: `ts`(ISO 시각, 예: `2026-11-30T09:00:00+09:00`). 생략하면 서버 시각으로 저장됩니다.
+- 성공하면 HTTP 201과 함께 `id`가 포함된 저장 결과가 반환됩니다.
+
+### 5-4. 저장된 데이터 조회 (GET /readings)
+
+```powershell
+curl.exe "http://localhost:8000/readings?n=10"
+curl.exe "http://localhost:8000/readings?n=10&equipment_id=1"
+```
+
+- `n`: 최근 몇 건을 가져올지 (1~1000, 기본 10)
+- `equipment_id`: 특정 설비만 필터 (선택)
+
+### 5-5. 더미 데이터 한꺼번에 넣기
+
+`wafers` 환경을 활성화한 상태에서 `wafers-core` 폴더에서 실행합니다. (추가 설치 불필요)
+
+```powershell
+python scripts/seed_test_data.py --n 50
+```
+
+- 포트를 바꿨다면: `python scripts/seed_test_data.py --n 50 --url http://localhost:8001`
+- 끝나면 `5-4`의 `/readings`로 50건이 조회되는지 확인합니다.
+
+## 6. 종료 / 초기화
+
+| 목적 | 명령 |
+|---|---|
+| 잠시 중지 (데이터 유지) | `docker compose stop` |
+| 다시 시작 | `docker compose start` |
+| 컨테이너 삭제 (데이터 유지) | `docker compose down` |
+| **DB 데이터까지 완전 초기화** | `docker compose down -v` |
+
+> `down -v`는 저장된 DB 데이터가 모두 삭제됩니다.
+
+## 7. 트러블슈팅
+
+| 증상 | 원인 / 해결 |
+|---|---|
+| `error during connect` / `docker daemon is not running` | Docker Desktop 앱이 꺼져 있음 → 실행 후 Engine running 확인 |
+| `port is already allocated` / `bind: address already in use` | 포트 충돌 → `.env`의 `DB_PORT` 또는 `API_PORT` 변경 후 `docker compose up -d` |
+| 변수가 비어 있다는 경고, DB 접속 실패 | `.env` 파일이 없음/오타 → 3단계 다시 진행 |
+| `/health/db`가 503 | DB가 아직 기동 중이면 잠시 후 재시도. `docker compose logs db`로 확인 |
+| `.env`의 비밀번호를 바꿨는데 DB 접속 실패 | 기존 볼륨에 이전 비밀번호가 남아 있음 → `docker compose down -v` 후 다시 `up -d --build` |
+| `conda activate wafers`가 안 됨 | PowerShell 대신 Anaconda Prompt 사용, 또는 `conda init powershell` 후 터미널 재시작 |
+| 라이브러리 import 오류 | `conda env update -f environment.yml --prune` 후 VS Code 인터프리터가 `wafers`인지 확인 |
