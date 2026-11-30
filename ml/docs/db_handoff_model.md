@@ -3,7 +3,7 @@
 > **기준 모델**: `Final_D0_unweighted` (`D0` 18피처, 불균형처리 `none`, 4초 HF 제외)
 > **구현 패키지**: `ml/scripts/` (`config`, `data`, `features`, `model`, `alarm`, `explain`, `evaluate`, `streaming`, `train`, `predict`, `export_for_db`)
 > **DB 기준 스키마**: `db/sql/001_schema.sql` (PostgreSQL + TimescaleDB)
-> **근거 산출물**: `outputs/all_tools/final_system/`, `outputs/all_tools/operating_points/` (연구 단계 스크립트 `25_final_system.py`·`26_operating_point_sweep.py` 기준)
+> **산출물 경로**: `outputs/final_system/` (모델·평가 기준 산출물), `outputs/db_export/` (DB 적재용 CSV 4종)
 
 ---
 
@@ -15,7 +15,7 @@
 | **원인 진단 (근사 앙상블 TreeSHAP)** | **운영 (활성)** | 경보 발령 시 `alarm_causes` 적재 | 이력(8피처) / 센서(10피처) 분리, 음수(보호요인) 포함 원값 저장, 6개 설비 부위 매핑 |
 | **고압(`pressure_high`) 재가동 규칙** | **운영 (`R2`/`R4`만 활성)** | `predictions`(또는 별도 규칙 플래그) 및 `alarms`(`tier=PRESSURE_HIGH_R2/R4`) 적재 | **`R2`**(12h+ 정지 후 재가동 2h 이내), **`R4`**(`R2` OR 24h 내 고압 재발)만 운영; `R3`/`R5`는 참고용 제외 |
 | **Stage 2 (저압 vs 누출 유형 분해)** | **비활성 (`disabled`)** | **`alarms` / 알람 카드 / 운영 API에서 완전 제외** | `model_registry.stage2_status = 'disabled'`, 과거 참고 지표만 `evaluation_metrics`에 선택 보관 |
-| **4초 HF 피처 / 7단계 SSL DL 피처** | **미채택 (제외)** | DB 수집·추론 파이프라인 불필요 | 3단계·7단계 검증 결과 `D0` 18피처 대비 실익 부재로 기각 |
+| **4초 HF 피처 / 자기지도(SSL) DL 피처** | **미채택 (제외)** | DB 수집·추론 파이프라인 불필요 | 비교 검증 결과 `D0` 18피처 대비 실익 부재로 기각 |
 
 ---
 
@@ -82,7 +82,7 @@
 
 ### 2-1. `model_registry` (모델 버전·하이퍼파라미터·임계값 마스터)
 - **PK**: `model_version` (`VARCHAR(64)`)
-- **역할**: 추론·SHAP·대시보드가 참조하는 단일 진실원천(SSOT). 운영점 전환(6단계 스윕) 시 임계값 프리셋 관리 포함.
+- **역할**: 추론·SHAP·대시보드가 참조하는 단일 진실원천(SSOT). 운영점 전환(FA 스윕 프리셋) 시 임계값 프리셋 관리 포함.
 
 | 컬럼명 | 타입 | 제약 | 설명 | 실제 예시값 (`Final_D0_unweighted`) |
 |---|---|---|---|---|
@@ -93,7 +93,7 @@
 | `imbalance_method` | `VARCHAR(32)` | NOT NULL | 불균형 처리 방식 | `'none'` (`es_weighted=false`) |
 | `thr_p1` | `DOUBLE PRECISION` | NOT NULL | P1(6h) 운영 임계값 (기본 cal 0.8 FA/wk) | `0.180233` |
 | `thr_p2` | `DOUBLE PRECISION` | NOT NULL | P2(24h) 운영 임계값 (기본 cal 1.5 FA/wk) | `0.273669` |
-| `operating_point_preset` | `VARCHAR(32)` | NOT NULL | 활성 운영점 프리셋 (6단계 연동) | `'FA_1.5_balanced'` (대안: `FA_1.0_fp_costly`, `FA_2.0_fn_costly` 등) |
+| `operating_point_preset` | `VARCHAR(32)` | NOT NULL | 활성 운영점 프리셋 (FA 스윕 연동) | `'FA_1.5_balanced'` (대안: `FA_1.0_fp_costly`, `FA_2.0_fn_costly` 등) |
 | `debounce_steps` | `SMALLINT` | NOT NULL | 연속 임계 초과 횟수 | `2` (20분) |
 | `cooldown_hours` | `DOUBLE PRECISION` | NOT NULL | active 유지 및 재알림 억제 시간 | `12.0` |
 | `p1_escalation_enabled` | `BOOLEAN` | NOT NULL | P2 쿨다운 중 P1 긴급 승격 허용 | `TRUE` |
@@ -104,7 +104,7 @@
 | `split_spec_json` | `JSONB` | NOT NULL | 학습·튜닝·보정·테스트 분할 및 purge | `{"folds":[["fold1",0.4,0.475],["fold2",0.475,0.55],["fold3",0.55,null]],"cal":[0.55,0.7],"test":[0.7,1.0],"purge_h":72}` |
 | `stage2_status` | `VARCHAR(32)` | NOT NULL | Stage 2 상태 (**비활성 고정**) | `'disabled'` |
 | `pressure_high_rules_json` | `JSONB` | NOT NULL | 활성 고압 규칙 목록 | `["R2","R4"]` |
-| `artifact_uri` | `TEXT` | NOT NULL | 18개 네이티브 모델 + 전처리 기준 파일 경로 | `'outputs/all_tools/final_system/models/'` |
+| `artifact_uri` | `TEXT` | NOT NULL | 18개 네이티브 모델 + 전처리 기준 파일 경로 | `'outputs/final_system/models/'` |
 | `is_active` | `BOOLEAN` | NOT NULL | 현재 운영 모델 여부 | `TRUE` |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | 등록 시각 | `'2026-11-30T08:50:00+09:00'` |
 
@@ -112,7 +112,7 @@
 
 ### 2-2. `feature_subsystem_mapping` (18피처 → 6부위 → 권장조치 마스터)
 - **PK**: `feature_name` (`VARCHAR(64)`)
-- **원천 파일**: `outputs/all_tools/final_system/feature_subsystem_mapping_18.csv` (18행 그대로 적재 가능)
+- **원천 파일**: `outputs/final_system/feature_subsystem_mapping_18.csv` (18행 그대로 적재 가능)
 
 | 컬럼명 | 타입 | 제약 | 설명 | 실제 예시값 |
 |---|---|---|---|---|
@@ -217,7 +217,7 @@
 
 ### 2-6. `evaluation_metrics` (대시보드용 검증 성능·95% CI·운영점 스윕)
 - **PK**: `metric_id` (`BIGSERIAL`) + `UNIQUE(model_version, eval_suite, subset, track_or_rule, operating_point, metric_name)`
-- **역할**: 5단계 최종 평가(`final_alarm_burden.csv`, `final_bootstrap_ci.csv`, `pressure_high_rules.csv`) + 6단계 운영점 스윕(`operating_point_sweep.csv`, `scenario_recommendations.csv`, `operating_point_bootstrap_ci.csv`)을 대시보드에서 즉시 조회.
+- **역할**: 최종 테스트 평가(`final_alarm_burden.csv`, `final_bootstrap_ci.csv`, `pressure_high_rules.csv`) + 운영점 스윕(`operating_point_sweep.csv`, `scenario_recommendations.csv`, `operating_point_bootstrap_ci.csv`)을 대시보드에서 즉시 조회.
 
 | 컬럼명 | 타입 | 제약 | 설명 | 실제 예시값 |
 |---|---|---|---|---|
@@ -227,7 +227,7 @@
 | `subset` | `VARCHAR(24)` | NOT NULL | `'all_20_tools'` / `'excl_03M02'` | `'all_20_tools'` |
 | `track_or_rule` | `VARCHAR(48)` | NOT NULL | `'P1_OR_P2'`, `'P2_24h'`, `'P1_6h'`, `'R2'`, `'R4'` | `'P1_OR_P2'` |
 | `operating_point` | `VARCHAR(32)` | NOT NULL | 보정 FA 목표 또는 규칙명 (`'FA_0.5'`~`'FA_4.0'`, `'default'`) | `'FA_1.5'` |
-| `scenario_tag` | `VARCHAR(64)` | NULL | 시나리오 권장 태그 (6단계) | `'현재(1.5), R=10최적, C(<=4/d)'` |
+| `scenario_tag` | `VARCHAR(64)` | NULL | 시나리오 권장 태그 (운영점 스윕) | `'현재(1.5), R=10최적, C(<=4/d)'` |
 | `metric_name` | `VARCHAR(48)` | NOT NULL | 지표명 (`obs_cov`, `cons_cov`, `onset_cov`, `precision`, `f2_obs`, `pr_auc`, `brier`, `fa_wk`, `dispatches_per_day`, `sav_cons_R10` 등) | `'f2_obs'` |
 | `metric_value` | `DOUBLE PRECISION` | NOT NULL | 점추정치 | `0.6292` |
 | `ci_lo` | `DOUBLE PRECISION` | NULL | 장비 클러스터 부트스트랩(B=2,000) 95% CI 하한 | `0.37422` |
@@ -308,7 +308,7 @@
   │     - P1 카운터: if (is_fresh and p1_prob >= thr_p1): p1_consec = (p1_consec + 1 if contiguous else 1) else: 0
   │     - P2 카운터: if (is_fresh and p2_prob >= thr_p2): p2_consec = (p2_consec + 1 if contiguous else 1) else: 0
   │     - deb_p1 = (p1_consec >= 2), deb_p2 = (p2_consec >= 2)
-  │     - 발령 분기 (alarm.py::OperationalAlarmStateMachine, 연구 스크립트 20번과 100% 일치; 전역 bigint alarm_id 발급):
+  │     - 발령 분기 (alarm.py::OperationalAlarmStateMachine, 전역 bigint alarm_id 발급):
   │         [분기 A] deb_p1 == True:
   │           - if t < p1_active_until: P1 쿨다운 중 -> 재알림 억제
   │           - elif t < p2_active_until:
@@ -348,20 +348,20 @@
 
 | 현재 파일 경로 | 대상 DB 테이블 / 용도 | 상태 |
 |---|---|---|
-| `outputs/all_tools/final_system/models/final_ensemble_manifest.json` | `model_registry` (피처 18개 순서, 임계값, fam/fold 가중치, locked_trees, fingerprint) | **즉시 적재 가능** |
-| `outputs/all_tools/final_system/models/*.{txt,json,cbm}` (18개 모델) | 모델 아티팩트 스토리지 (`model_registry.artifact_uri`) | **즉시 배포 가능** *(단, XGB `iteration_range` 주의)* |
-| `outputs/all_tools/final_system/feature_subsystem_mapping_18.csv` | `feature_subsystem_mapping` (18피처→6부위→권장조치 1:1 매핑) | **즉시 적재 가능** |
-| `outputs/all_tools/final_system/final_alarm_burden.csv` + `final_bootstrap_ci.csv` + `pressure_high_rules.csv` | `evaluation_metrics` (5단계 최종 성능·95% CI·고압 R2/R4 실적) | **즉시 적재 가능** |
-| `outputs/all_tools/operating_points/operating_point_sweep.csv` + `scenario_recommendations.csv` + `operating_point_bootstrap_ci.csv` | `evaluation_metrics` (6단계 FA 0.5~4.0 운영점 스윕·비용절감·시나리오 A/B/C 권장) | **즉시 적재 가능** |
-| `outputs/all_tools/final_system/sample_alert_cards.json` | UI/백엔드 알람 카드 계약 예시 (5건) | **즉시 참조 가능** |
-| `outputs/all_tools/final_system/final_event_classification.csv` | 오프라인 테스트(70~100%) 사건 4분류 백필 데이터 (대시보드 데모용) | **즉시 적재 가능** |
+| `outputs/final_system/models/final_ensemble_manifest.json` | `model_registry` (피처 18개 순서, 임계값, fam/fold 가중치, locked_trees, fingerprint) | **즉시 적재 가능** |
+| `outputs/final_system/models/*.{txt,json,cbm}` (18개 모델) | 모델 아티팩트 스토리지 (`model_registry.artifact_uri`) | **즉시 배포 가능** *(단, XGB `iteration_range` 주의)* |
+| `outputs/final_system/feature_subsystem_mapping_18.csv` | `feature_subsystem_mapping` (18피처→6부위→권장조치 1:1 매핑) | **즉시 적재 가능** |
+| `outputs/final_system/final_alarm_burden.csv` + `final_bootstrap_ci.csv` + `pressure_high_rules.csv` | `evaluation_metrics` (최종 테스트 성능·95% CI·고압 R2/R4 실적) | **즉시 적재 가능** |
+| `outputs/operating_points/operating_point_sweep.csv` + `scenario_recommendations.csv` + `operating_point_bootstrap_ci.csv` | `evaluation_metrics` (FA 0.5~4.0 운영점 스윕·비용절감·시나리오 A/B/C 권장) | **즉시 적재 가능** |
+| `outputs/final_system/sample_alert_cards.json` | UI/백엔드 알람 카드 계약 예시 (5건) | **즉시 참조 가능** |
+| `outputs/final_system/final_event_classification.csv` | 오프라인 테스트(70~100%) 사건 4분류 백필 데이터 (대시보드 데모용) | **즉시 적재 가능** |
 
 ### 4-2. 패키징 구현 완료 현황 (`ml/scripts/`) 및 운영 잔여 과제
 
 | 우선순위 | 항목 | 상태 | 구현 모듈 및 검증 내용 |
 |---|---|---|---|
 | **P0** | **폴드별 3전처리기 적합 상태 JSON 직렬화** | **구현 완료** | `ml/scripts/features.py` (`FeaturePreprocessor.save_json/load_json`). 폴드별 `0.40/0.475/0.55` 3개 전처리기 강제(단일 복제 fallback 제거), `pytest` 3폴드 JSON 왕복 일치(`<1e-5`) 검증. |
-| **P0** | **독립 네이티브 모델 로더 & XGB `iteration_range`** | **구현 완료** | `ml/scripts/model.py` (`D0EnsembleModel.load`), `train.py`, `predict.py`. 18개 네이티브 모델 로드 시 XGB `iteration_range=(0, bi+1)` 및 3폴드 입력 강제, 연구 스크립트 `25_final_system.py` 대비 `<= 2.98e-08` 일치. |
+| **P0** | **독립 네이티브 모델 로더 & XGB `iteration_range`** | **구현 완료** | `ml/scripts/model.py` (`D0EnsembleModel.load`), `train.py`, `predict.py`. 18개 네이티브 모델 로드 시 XGB `iteration_range=(0, bi+1)` 및 3폴드 입력 강제, 기준 산출물 대비 `<= 2.98e-08` 일치. |
 | **P0** | **실시간 10분 스트리밍 워커 (`ToolStreamState`)** | **구현 완료** | `ml/scripts/streaming.py` (`StreamingWorker`). 3폴드 D0 18피처 증분 계산, `t<=last_checkpoint_ts` 멱등 `skip`, 재시작 24h 워밍업 미충족 시 발령 차단(`require_warmup`/`warmup_window_start_ts`), 전역 `bigint` `alarm_id` 시퀀스 주입 지원. |
 | **P1** | **프로덕션 근사 앙상블 TreeSHAP 서비스** | **구현 완료** | `ml/scripts/explain.py` (`EnsembleTreeSHAPExplainer`, `to_alarm_causes_records`). 3폴드 네이티브 모델 직접 계산, `sample_alert_cards.json` 5건 전수 일치. |
 | **P1** | **운영 상태머신 · R2/R4 · 테스트 DB 백필 익스포터** | **구현 완료** | `ml/scripts/alarm.py` (`AlarmState` JSON 직렬화·되감기 금지·`parent_alarm_id`), `ml/scripts/export_for_db.py` — 70~100% 테스트 구간 CSV 4종(`predictions.csv` 377,421행, `alarms.csv` 431행, `alarm_causes.csv` 7,758행, `alarm_state_final.csv` 20행) 출력 및 `001_schema.sql` CHECK 전수 통과. |
@@ -381,4 +381,4 @@
 1. **실시간 스트리밍 전환 범위**: 대시보드 백필 데모 이후 10분 주기 준실시간 워커(`streaming.py`)를 DB 트랜잭션·메시지 큐와 어떤 주기로 연동할지.
 2. **고압 `R2`/`R4` 알림 채널 정책**: `predictions.r2_triggered`/`r4_triggered` 플래그 기록 외에 `alarms` 적재 시 재가동 1건당 쿨다운(기본 12h) 알림 정책 확정.
 3. **`predictions.features_snapshot_json` 저장 범위**: 전 체크포인트 저장 vs 발령 시점만 저장(용량 절감) 선택.
-4. **운영점 프리셋(`FA_1.5` vs 가변)**: 대시보드에서 6단계 운영점(`FA_0.5`~`FA_4.0`) 전환 UI를 노출할지, `FA_1.5_balanced` 단일 고정으로 운영할지.
+4. **운영점 프리셋(`FA_1.5` vs 가변)**: 대시보드에서 운영점 스윕 프리셋(`FA_0.5`~`FA_4.0`) 전환 UI를 노출할지, `FA_1.5_balanced` 단일 고정으로 운영할지.
