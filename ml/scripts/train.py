@@ -1,0 +1,248 @@
+"""
+train.py
+========
+최종 D0(18피처 + 무가중) 3-GBDT×3폴드 앙상블 학습·임계값 보정·저장 CLI.
+얇은 오케스트레이터로서 data / features / model / alarm / evaluate 모듈만 호출한다.
+
+실행 예:
+  # 1) interim 원천 데이터에서 D0 18피처만 직접 산출 + 전처리기 JSON + 18모델 학습
+  python ml/scripts/train.py --interim-dir ml/data/interim --out-dir outputs/models
+
+  # 2) 이미 생성된 폴드 피처 캐시(ref_{0.400,0.475,0.550}.parquet) 재사용 학습 (~45초)
+  python ml/scripts/train.py --fold-cache-dir outputs/fold_cache ^
+      --manifest-path ml/data/interim/manifest.json --out-dir outputs/models --evaluate
+"""
+from __future__ import annotations
+
+import argparse
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from alarm import OperationalAlarmStateMachine, OperationalFAEvaluator
+from config import (
+    CAL_END_FRAC,
+    CAL_START_FRAC,
+    D0_FEATURES,
+    DEFAULT_CAL_FA_P1,
+    DEFAULT_CAL_FA_P2,
+    EXCLUDED_TOOL,
+    FAMILIES,
+    FINAL_MODELS_DIR,
+    FOLD_WEIGHTS,
+    HOURS_COOL,
+    INTERIM_DIR,
+    LF_FOLDS,
+    RANDOM_SEED,
+    TEST_START_FRAC,
+)
+from data import (
+    list_tool_ids,
+    load_fault_events,
+    load_faults,
+    load_tool,
+    load_tool_time_bounds,
+    slice_and_truncate_labels,
+)
+from evaluate import evaluate_active_interval_track
+from features import FeaturePreprocessor, compute_d0_features_for_tool
+from model import (
+    D0EnsembleModel,
+    combine_fold_and_fam_logits,
+    compute_fam_weights_on_tune,
+    compute_model_fingerprint,
+    fit_gbdt_unweighted,
+    get_best_num_trees,
+    wrap_fitted_model,
+)
+
+
+def _build_fold_frames_from_interim(
+    interim_dir: Path,
+    bounds: dict[str, tuple[float, float]],
+    out_dir: Path,
+) -> dict[float, pd.DataFrame]:
+    """원천 interim parquet에서 폴드별(0.40/0.475/0.55) 전처리기 fit/JSON 저장 및 D0 18피처 산출."""
+    faults_df = load_faults(interim_dir / "faults.parquet")
+    tool_ids = list_tool_ids(interim_dir)
+    ref_fracs = [f[1] for f in LF_FOLDS]
+    preps = {rf: FeaturePreprocessor(ref_frac=rf) for rf in ref_fracs}
+    frames_by_ref: dict[float, list[pd.DataFrame]] = {rf: [] for rf in ref_fracs}
+
+    for tid in tool_ids:
+        t0 = time.time()
+        tool_df = load_tool(tid, interim_dir=interim_dir)
+        etch_df = tool_df.loc[tool_df["FIXTURESHUTTERPOSITION"] == 1].reset_index(drop=True)
+        etch_t = etch_df["time"].to_numpy(dtype=np.float64)
+        events_df = load_fault_events(tid, etching_times=etch_t, faults_df=faults_df)
+        all_ev = np.sort(events_df["event_time"].to_numpy(dtype=np.float64)) if len(events_df) else np.array([], dtype=np.float64)
+        t_min, t_max = bounds[tid]
+
+        for rf in ref_fracs:
+            ref_end = t_min + rf * (t_max - t_min)
+            preps[rf].fit_tool(tid, etch_df, all_ev, ref_end_time=ref_end)
+            preps[rf].fit_pm_baseline(tid, tool_df, ref_end_time=ref_end)
+            feat_df = compute_d0_features_for_tool(tid, tool_df, events_df, preps[rf], include_labels=True)
+            frames_by_ref[rf].append(feat_df)
+        print(f"  [피처 산출] {tid} 완료 ({time.time() - t0:.1f}초)", flush=True)
+
+    prep_dir = out_dir / "preprocessors"
+    for f_i, rf in enumerate(ref_fracs, start=1):
+        preps[rf].save_json(prep_dir / f"preprocessor_fold{f_i}_ref{rf:.3f}.json")
+
+    return {rf: pd.concat(frames_by_ref[rf], ignore_index=True) for rf in ref_fracs}
+
+
+def _load_fold_frames_from_cache(fold_cache_dir: Path) -> dict[float, pd.DataFrame]:
+    return {rf: pd.read_parquet(fold_cache_dir / f"ref_{rf:.3f}.parquet") for _, rf, _ in LF_FOLDS}
+
+
+def train_d0_ensemble(
+    fold_frames: dict[float, pd.DataFrame],
+    bounds: dict[str, tuple[float, float]],
+    cal_fa_p1: float = DEFAULT_CAL_FA_P1,
+    cal_fa_p2: float = DEFAULT_CAL_FA_P2,
+    seed: int = RANDOM_SEED,
+) -> tuple[D0EnsembleModel, dict[str, pd.DataFrame | list[pd.DataFrame]]]:
+    """누수 제거 분할(0~40/40~55/55~70/70~100, 72h purge)로 18개 무가중 모델 학습 및 보정."""
+    fcols = list(D0_FEATURES)
+    fold_splits = []
+    cal_dfs, te_dfs, tune_dfs = [], [], []
+
+    for f_idx, (fname, tr_end, va_end) in enumerate(LF_FOLDS):
+        full_df = fold_frames[tr_end]
+        tr_df = slice_and_truncate_labels(full_df, bounds, 0.0, tr_end)
+        va_df = slice_and_truncate_labels(full_df, bounds, tr_end, va_end) if va_end is not None else None
+        cal_df = slice_and_truncate_labels(full_df, bounds, CAL_START_FRAC, CAL_END_FRAC)
+        te_df = slice_and_truncate_labels(full_df, bounds, TEST_START_FRAC, None, purge_hours=0.0, truncate_at_end=False)
+        fold_splits.append((f_idx, fname, tr_df, va_df))
+        cal_dfs.append(cal_df)
+        te_dfs.append(te_df)
+        if va_df is not None:
+            tune_dfs.append(va_df)
+
+    tune_df = pd.concat(tune_dfs, ignore_index=True)
+    X_cal = [df[fcols].to_numpy(dtype=np.float32) for df in cal_dfs]
+
+    models_by_w = {6: {f: [] for f in FAMILIES}, 24: {f: [] for f in FAMILIES}}
+    fam_weights_by_w = {}
+    locked_trees_by_w = {}
+    cal_ens_probs = {}
+
+    for w_h in (6, 24):
+        t0 = time.time()
+        tune_preds = {fam: [] for fam in FAMILIES}
+        cal_preds = {fam: [] for fam in FAMILIES}
+        best_iters = {fam: [] for fam in FAMILIES}
+        locked_trees_by_w[w_h] = {}
+
+        for fam in FAMILIES:
+            for f_idx, fname, tr_df, va_df in fold_splits:
+                f_seed = seed + f_idx * 19
+                fixed_t = None
+                if va_df is None:
+                    fixed_t = int(round(float(np.mean(best_iters[fam]))))
+                    locked_trees_by_w[w_h][fam] = fixed_t
+                mdl = fit_gbdt_unweighted(
+                    family=fam,
+                    tr_df=tr_df,
+                    va_df=va_df,
+                    feature_columns=fcols,
+                    hours_col=HOURS_COOL,
+                    window_hours=w_h,
+                    seed=f_seed,
+                    fixed_trees=fixed_t,
+                )
+                wrapped = wrap_fitted_model(fam, mdl)
+                models_by_w[w_h][fam].append(wrapped)
+
+                if va_df is not None:
+                    best_iters[fam].append(get_best_num_trees(fam, mdl))
+                    tune_preds[fam].append(wrapped.predict_proba(va_df[fcols].to_numpy(dtype=np.float32)))
+                cal_preds[fam].append(wrapped.predict_proba(X_cal[f_idx]))
+
+        tune_cat = {fam: np.concatenate(tune_preds[fam]) for fam in FAMILIES}
+        fw = compute_fam_weights_on_tune(tune_df, tune_cat, hours_col=HOURS_COOL, window_hours=w_h)
+        fam_weights_by_w[w_h] = fw
+        cal_prob, _ = combine_fold_and_fam_logits(cal_preds, FOLD_WEIGHTS, fw, FAMILIES)
+        cal_ens_probs[w_h] = cal_prob
+        print(
+            f"  [학습 완료] w={w_h}h ({time.time() - t0:.1f}초) | fam_w={ {k: round(v, 4) for k, v in fw.items()} } | "
+            f"locked_trees={locked_trees_by_w[w_h]}",
+            flush=True,
+        )
+
+    # 55~70% 미노출 보정 구간에서 운영 일치 FA/wk 임계값 산출
+    op_fa = OperationalFAEvaluator(cal_dfs[-1], hours_col=HOURS_COOL)
+    thr_p1 = op_fa.threshold_for_fa_week(cal_ens_probs[6], cal_fa_p1)
+    thr_p2 = op_fa.threshold_for_fa_week(cal_ens_probs[24], cal_fa_p2)
+    _, cal_fa1 = op_fa.count_fa_episodes_operational(cal_ens_probs[6], thr_p1)
+    _, cal_fa2 = op_fa.count_fa_episodes_operational(cal_ens_probs[24], thr_p2)
+    print(f"  [임계값 보정 55~70%] P1>={thr_p1:.6f} (cal FA={cal_fa1:.2f}) | P2>={thr_p2:.6f} (cal FA={cal_fa2:.2f})")
+
+    ens = D0EnsembleModel(
+        features=fcols,
+        models_by_w=models_by_w,
+        fam_weights_by_w=fam_weights_by_w,
+        fold_weights=list(FOLD_WEIGHTS),
+        thr_p1=thr_p1,
+        thr_p2=thr_p2,
+        locked_trees_by_w=locked_trees_by_w,
+        config_fingerprint=compute_model_fingerprint(fcols),
+    )
+    return ens, {"te_dfs": te_dfs, "cal_dfs": cal_dfs}
+
+
+def _parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="최종 D0(18피처+무가중) 18모델 학습 CLI")
+    ap.add_argument("--interim-dir", type=Path, default=INTERIM_DIR)
+    ap.add_argument("--fold-cache-dir", type=Path, default=None, help="기존 ref_{0.400,0.475,0.550}.parquet 캐시 재사용 시 지정")
+    ap.add_argument("--manifest-path", type=Path, default=None)
+    ap.add_argument("--out-dir", type=Path, default=FINAL_MODELS_DIR)
+    ap.add_argument("--cal-fa-p1", type=float, default=DEFAULT_CAL_FA_P1)
+    ap.add_argument("--cal-fa-p2", type=float, default=DEFAULT_CAL_FA_P2)
+    ap.add_argument("--evaluate", action="store_true", help="학습 직후 70~100%% 테스트 평가 출력")
+    return ap.parse_args()
+
+
+def main() -> None:
+    args = _parse_args()
+    t0 = time.time()
+    manifest_p = args.manifest_path or (args.interim_dir / "manifest.json")
+    bounds = load_tool_time_bounds(manifest_p)
+
+    if args.fold_cache_dir is not None:
+        fold_frames = _load_fold_frames_from_cache(args.fold_cache_dir)
+    else:
+        fold_frames = _build_fold_frames_from_interim(args.interim_dir, bounds, args.out_dir)
+
+    ens, splits = train_d0_ensemble(fold_frames, bounds, cal_fa_p1=args.cal_fa_p1, cal_fa_p2=args.cal_fa_p2)
+    mpath = ens.save(args.out_dir)
+    print(f"[저장 완료] {mpath} (총 {time.time() - t0:.1f}초)")
+
+    if args.evaluate:
+        te_dfs = splits["te_dfs"]
+        base_df = te_dfs[-1]
+        preds = ens.predict_proba(te_dfs)
+        sm = OperationalAlarmStateMachine(thr_p1=ens.thr_p1, thr_p2=ens.thr_p2)
+        st_comb = sm.run_batch(base_df, preds["p1_prob"], preds["p2_prob"])
+        for sub_name, tmask in [
+            ("all_20_tools", np.ones(len(base_df), dtype=bool)),
+            ("excl_03M02", base_df["tool"].astype(str).to_numpy() != EXCLUDED_TOOL),
+        ]:
+            summ, _ = evaluate_active_interval_track(
+                base_df, None, st_comb, window_hours=24, subset_name=sub_name,
+                track_name="P1_OR_P2", tool_filter_mask=tmask,
+            )
+            print(
+                f"  [TEST {sub_name:12s}] rec={summ['event_coverage_rate']*100:.1f}% "
+                f"(new={summ['new_alarm']}, act={summ['covered_by_active']}, late={summ['late']}, miss={summ['missed']}) | "
+                f"prec={summ['dispatch_hit_rate']*100:.1f}% ({summ['covering_unique_dispatches']}/{summ['total_dispatches']}) | "
+                f"F2={summ['f2']:.3f} | FA/wk={summ['fa_per_tool_week']:.2f}"
+            )
+
+
+if __name__ == "__main__":
+    main()
