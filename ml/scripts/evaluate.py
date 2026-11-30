@@ -502,7 +502,7 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--preset", type=str, default=None, choices=sorted(OPERATING_POINT_PRESETS.keys()))
     ap.add_argument("--thr-p1", type=float, default=None)
     ap.add_argument("--thr-p2", type=float, default=None)
-    ap.add_argument("--with-ci", action="store_true", help="장비 클러스터 95% CI(B=2,000) 함께 산출")
+    ap.add_argument("--with-ci", action="store_true", help="장비 클러스터 95%% CI(B=2,000) 함께 산출")
     ap.add_argument("--out-json", type=Path, default=None)
     return ap.parse_args()
 

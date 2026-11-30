@@ -39,7 +39,7 @@ from config import (
     TEST_START_FRAC,
 )
 from data import (
-    discover_tool_ids,
+    list_tool_ids,
     load_fault_events,
     load_faults,
     load_tool,
@@ -66,7 +66,7 @@ def _build_fold_frames_from_interim(
 ) -> dict[float, pd.DataFrame]:
     """원천 interim parquet에서 폴드별(0.40/0.475/0.55) 전처리기 fit/JSON 저장 및 D0 18피처 산출."""
     faults_df = load_faults(interim_dir / "faults.parquet")
-    tool_ids = discover_tool_ids(interim_dir)
+    tool_ids = list_tool_ids(interim_dir)
     ref_fracs = [f[1] for f in LF_FOLDS]
     preps = {rf: FeaturePreprocessor(ref_frac=rf) for rf in ref_fracs}
     frames_by_ref: dict[float, list[pd.DataFrame]] = {rf: [] for rf in ref_fracs}
@@ -139,7 +139,7 @@ def train_d0_ensemble(
 
         for fam in FAMILIES:
             for f_idx, fname, tr_df, va_df in fold_splits:
-                f_seed = seed + w_h * 100 + f_idx * 17
+                f_seed = seed + f_idx * 19
                 fixed_t = None
                 if va_df is None:
                     fixed_t = int(round(float(np.mean(best_iters[fam]))))
@@ -202,7 +202,7 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--out-dir", type=Path, default=FINAL_MODELS_DIR)
     ap.add_argument("--cal-fa-p1", type=float, default=DEFAULT_CAL_FA_P1)
     ap.add_argument("--cal-fa-p2", type=float, default=DEFAULT_CAL_FA_P2)
-    ap.add_argument("--evaluate", action="store_true", help="학습 직후 70~100% 테스트 평가 출력")
+    ap.add_argument("--evaluate", action="store_true", help="학습 직후 70~100%% 테스트 평가 출력")
     return ap.parse_args()
 
 

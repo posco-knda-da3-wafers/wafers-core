@@ -298,15 +298,23 @@ def slice_and_truncate_labels(
 
 def prepare_train_indices(
     frame: pd.DataFrame,
-    stride: int,
-    window_hours: float,
-    hours_col: str = "hours_to_cooling_loss",
-    normal_min_hours: float = NORMAL_MIN_HOURS,
+    fresh_only: bool = True,
+    stride: int = 6,
+    window_hours: int = 24,
 ) -> np.ndarray:
-    """자기상관 완화를 위해 정상 행은 stride 간격, 양성(고장전) 행은 전수 유지해 학습 인덱스를 반환한다."""
-    h = frame[hours_col].fillna(1e9).to_numpy(dtype=np.float64)
-    is_pos = h < window_hours
-    is_norm = h >= normal_min_hours
-    pos_idx = np.flatnonzero(is_pos)
-    norm_idx = np.flatnonzero(is_norm)[:: max(int(stride), 1)]
-    return np.sort(np.concatenate([pos_idx, norm_idx]))
+    """가동 중(fresh) 필터 + 장비별 시간순 균일 스트라이드(자기상관 완화) 학습 인덱스를 반환한다."""
+    keep = np.ones(len(frame), dtype=bool)
+    if fresh_only and "window_age_minutes" in frame.columns:
+        keep &= fresh_mask(frame)
+
+    eff_stride = min(max(int(stride), 1), max(int(window_hours), 1))
+    if eff_stride > 1:
+        order = np.lexsort((frame["checkpoint_time"].to_numpy(), frame["tool"].astype(str).to_numpy()))
+        kept_ordered = order[keep[order]]
+        tool_codes = frame["tool"].astype(str).to_numpy()[kept_ordered]
+        is_new_tool = np.r_[True, tool_codes[1:] != tool_codes[:-1]]
+        within_tool_pos = np.arange(len(kept_ordered)) - np.maximum.accumulate(
+            np.where(is_new_tool, np.arange(len(kept_ordered)), 0)
+        )
+        return np.sort(kept_ordered[within_tool_pos % eff_stride == 0])
+    return np.flatnonzero(keep)

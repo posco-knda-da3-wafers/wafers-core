@@ -166,7 +166,7 @@ def fit_gbdt_unweighted(
     if BUFFER_MAX_HOURS > window_hours:
         keep_tr &= ~((tr_h >= window_hours) & (tr_h < BUFFER_MAX_HOURS))
     tr_cand = tr_df.loc[keep_tr]
-    tr_rel_idx = prepare_train_indices(tr_cand, stride=TRAIN_STRIDE_STEPS, window_hours=window_hours, hours_col=hours_col)
+    tr_rel_idx = prepare_train_indices(tr_cand, fresh_only=False, stride=TRAIN_STRIDE_STEPS, window_hours=window_hours)
     tr_sub = tr_cand.iloc[tr_rel_idx]
     tr_y = (tr_sub[hours_col].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) < window_hours).astype("int8")
     X_tr = tr_sub[fcols].to_numpy(dtype=np.float32)
