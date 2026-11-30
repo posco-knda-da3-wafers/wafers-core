@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from config import (
     DEFAULT_THR_P2,
     EXCLUDED_TOOL,
     FAMILIES,
+    FINAL_MODELS_DIR,
     FOLD_WEIGHTS,
     HOURS_COOL,
     LF_FOLDS,
@@ -433,9 +435,9 @@ class D0EnsembleModel:
         return mpath
 
     @classmethod
-    def load(cls, models_dir: Path | str) -> "D0EnsembleModel":
+    def load(cls, models_dir: Path | str | None = None) -> "D0EnsembleModel":
         """저장된 manifest와 18개 네이티브 모델 파일을 로드한다 (XGB iteration_range 강제 적용)."""
-        mdir = Path(models_dir)
+        mdir = Path(os.environ.get("WAFERS_MODELS_DIR", FINAL_MODELS_DIR)) if models_dir is None else Path(models_dir)
         manifest = json.loads((mdir / "final_ensemble_manifest.json").read_text(encoding="utf-8"))
         models_by_w: dict[int, dict[str, list[LoadedBaseModel]]] = {6: {}, 24: {}}
         for w_h, w_tag in [(6, "p1_6h"), (24, "p2_24h")]:

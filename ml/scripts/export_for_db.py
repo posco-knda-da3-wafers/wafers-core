@@ -12,7 +12,7 @@ PostgreSQL/TimescaleDB(`db/sql/001_schema.sql`) 적재용 CSV 4종을 생성하�
 
 실행 예:
   python ml/scripts/export_for_db.py \
-      --models-dir outputs/final_system/models \
+      --models-dir outputs/models \
       --fold-cache-dir outputs/fold_cache \
       --manifest-path ml/data/interim/manifest.json \
       --out-dir outputs/db_export

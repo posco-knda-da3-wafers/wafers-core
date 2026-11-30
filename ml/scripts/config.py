@@ -28,8 +28,8 @@ FAULTS_PATH = INTERIM_DIR / "faults.parquet"
 INTERIM_MANIFEST_PATH = INTERIM_DIR / "manifest.json"
 
 OUTPUTS_DIR = REPO_ROOT / "outputs"
-FINAL_SYSTEM_DIR = OUTPUTS_DIR / "final_system"
-FINAL_MODELS_DIR = FINAL_SYSTEM_DIR / "models"
+FINAL_MODELS_DIR = Path(os.environ.get("WAFERS_MODELS_DIR", OUTPUTS_DIR / "models"))
+PREPROCESSORS_DIR = Path(os.environ.get("WAFERS_PREPROCESSORS_DIR", FINAL_MODELS_DIR / "preprocessors"))
 FOLD_CACHE_DIR = OUTPUTS_DIR / "fold_cache"
 
 # ---------------------------------------------------------------------------

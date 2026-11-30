@@ -6,7 +6,7 @@ evaluate.py
 장비 클러스터 부트스트랩 95% CI 산출 모듈 겸 CLI.
 
 CLI 예시:
-  python ml/scripts/evaluate.py --models-dir outputs/final_system/models ^
+  python ml/scripts/evaluate.py --models-dir outputs/models ^
       --fold-cache-dir outputs/fold_cache ^
       --manifest-path ml/data/interim/manifest.json
 """

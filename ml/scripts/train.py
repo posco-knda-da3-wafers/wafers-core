@@ -6,11 +6,11 @@ train.py
 
 실행 예:
   # 1) interim 원천 데이터에서 D0 18피처만 직접 산출 + 전처리기 JSON + 18모델 학습
-  python ml/scripts/train.py --interim-dir ml/data/interim --out-dir outputs/d0_retrained
+  python ml/scripts/train.py --interim-dir ml/data/interim --out-dir outputs/models
 
   # 2) 이미 생성된 폴드 피처 캐시(ref_{0.400,0.475,0.550}.parquet) 재사용 학습 (~45초)
   python ml/scripts/train.py --fold-cache-dir outputs/fold_cache ^
-      --manifest-path ml/data/interim/manifest.json --out-dir outputs/d0_retrained --evaluate
+      --manifest-path ml/data/interim/manifest.json --out-dir outputs/models --evaluate
 """
 from __future__ import annotations
 
@@ -83,6 +83,7 @@ def _build_fold_frames_from_interim(
         for rf in ref_fracs:
             ref_end = t_min + rf * (t_max - t_min)
             preps[rf].fit_tool(tid, etch_df, all_ev, ref_end_time=ref_end)
+            preps[rf].fit_pm_baseline(tid, tool_df, ref_end_time=ref_end)
             feat_df = compute_d0_features_for_tool(tid, tool_df, events_df, preps[rf], include_labels=True)
             frames_by_ref[rf].append(feat_df)
         print(f"  [피처 산출] {tid} 완료 ({time.time() - t0:.1f}초)", flush=True)

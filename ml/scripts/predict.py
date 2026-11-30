@@ -10,20 +10,21 @@ predict.py
 
 실행 예:
   # 1) 폴드별 3개 피처 parquet 디렉터리(ref_0.400/0.475/0.550.parquet) 추론
-  python ml/scripts/predict.py --models-dir outputs/final_system/models ^
+  python ml/scripts/predict.py --models-dir outputs/models ^
       --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run
 
   # 2) 단일 장비 4초 원천 parquet + 폴드별 3개 전처리기 JSON 디렉터리 추론
-  python ml/scripts/predict.py --models-dir outputs/final_system/models ^
+  python ml/scripts/predict.py --models-dir outputs/models ^
       --raw-tool-parquet ml/data/interim/01M02.parquet --tool-id 01M02 ^
       --faults-parquet ml/data/interim/faults.parquet ^
-      --preprocessors-dir outputs/d0_retrained/preprocessors ^
+      --preprocessors-dir outputs/models/preprocessors ^
       --out-dir outputs/inference_01M02
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -39,7 +40,12 @@ from model import D0EnsembleModel
 
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="최종 D0 모델 배치 추론·경보·SHAP CLI (폴드별 3전처리기 필수)")
-    ap.add_argument("--models-dir", type=Path, default=FINAL_MODELS_DIR)
+    ap.add_argument(
+        "--models-dir",
+        type=Path,
+        default=FINAL_MODELS_DIR,
+        help="18개 모델·manifest 위치 (기본: outputs/models, 환경변수 WAFERS_MODELS_DIR 우선)",
+    )
     ap.add_argument("--fold-cache-dir", type=Path, default=None, help="ref_{0.400,0.475,0.550}.parquet 위치")
     ap.add_argument(
         "--fold-features-parquets",
@@ -56,7 +62,7 @@ def _parse_args() -> argparse.Namespace:
         "--preprocessors-dir",
         type=Path,
         default=None,
-        help="preprocessor_fold{1,2,3}_ref{0.400,0.475,0.550}.json 위치",
+        help="preprocessor_fold{1,2,3}_ref{0.400,0.475,0.550}.json 위치 (미지정 시 WAFERS_PREPROCESSORS_DIR 또는 <models-dir>/preprocessors 탐색)",
     )
     ap.add_argument(
         "--preprocessor-jsons",
@@ -122,7 +128,14 @@ def _resolve_fold_feature_frames(args: argparse.Namespace) -> list[pd.DataFrame]
     if args.raw_tool_parquet is not None:
         if not args.tool_id:
             raise ValueError("--raw-tool-parquet 사용 시 --tool-id가 필요합니다.")
-        preps = _load_three_fold_preprocessors(args.preprocessors_dir, args.preprocessor_jsons)
+        prep_dir = args.preprocessors_dir
+        if prep_dir is None and args.preprocessor_jsons is None:
+            env_prep = os.environ.get("WAFERS_PREPROCESSORS_DIR")
+            if env_prep:
+                prep_dir = Path(env_prep)
+            elif (args.models_dir / "preprocessors").is_dir():
+                prep_dir = args.models_dir / "preprocessors"
+        preps = _load_three_fold_preprocessors(prep_dir, args.preprocessor_jsons)
         raw_df = pd.read_parquet(args.raw_tool_parquet)
         etch_t = raw_df.loc[raw_df["FIXTURESHUTTERPOSITION"] == 1, "time"].to_numpy(dtype=np.float64)
         events_df = (

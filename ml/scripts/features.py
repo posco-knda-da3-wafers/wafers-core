@@ -82,7 +82,7 @@ def leakfree_reference_mask(
 
 @dataclass
 class ToolNormStats:
-    """단일 장비의 5개 D0 물리센서 계층 강건 정규화 기준."""
+    """단일 장비의 5개 D0 물리센서 계층 강건 정규화 기준 및 PM 기준선."""
 
     tool_id: str
     ref_end_time: float
@@ -92,6 +92,7 @@ class ToolNormStats:
     recipe_stats: dict[str, dict[str, list[float]]] = field(default_factory=dict)
     step_stats: dict[str, dict[str, list[float]]] = field(default_factory=dict)
     n_reference_rows: int = 0
+    pm_baseline: dict[str, object] | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -103,6 +104,7 @@ class ToolNormStats:
             "recipe_stats": self.recipe_stats,
             "step_stats": self.step_stats,
             "n_reference_rows": self.n_reference_rows,
+            "pm_baseline": self.pm_baseline,
         }
 
     @classmethod
@@ -116,6 +118,7 @@ class ToolNormStats:
             recipe_stats=d.get("recipe_stats", {}),
             step_stats=d.get("step_stats", {}),
             n_reference_rows=int(d.get("n_reference_rows", 0)),
+            pm_baseline=d.get("pm_baseline"),
         )
 
 
@@ -187,6 +190,82 @@ class FeaturePreprocessor:
         )
         self.tool_stats[tool_id] = st
         return st
+
+    def fit_pm_baseline(
+        self,
+        tool_id: str,
+        tool_df: pd.DataFrame,
+        ref_end_time: float,
+    ) -> dict[str, object]:
+        """
+        장비 1대의 ref_end_time 이하 원천 구간만으로 PM 카운터 리셋 이력 및
+        소스 리셋 직후 24h 냉각압력 정상 기준선을 적합해 ToolNormStats.pm_baseline에 저장한다.
+        """
+        if tool_id not in self.tool_stats:
+            raise KeyError(f"정규화 기준이 먼저 적합되어야 합니다: {tool_id}")
+        ref_end = float(ref_end_time)
+        ref_tool_df = tool_df.loc[tool_df[TIME_COLUMN] <= ref_end]
+        resets = detect_counter_resets(ref_tool_df)
+        src_resets = resets["ETCHSOURCEUSAGE"]
+        aux_resets = resets["ETCHAUXSOURCETIMER"]
+        aux2_resets = resets["ETCHAUX2SOURCETIMER"]
+
+        ref_etch_df = ref_tool_df.loc[ref_tool_df[SHUTTER_COLUMN] == 1].reset_index(drop=True)
+        etch_times = ref_etch_df[TIME_COLUMN].to_numpy(dtype=np.float64)
+        st = self.tool_stats[tool_id]
+        ch_idx = {c: i for i, c in enumerate(st.channels)}
+
+        if len(ref_etch_df) > 0 and "FLOWCOOLPRESSURE" in ch_idx:
+            norm = self.normalize_etching(tool_id, ref_etch_df)
+            p_raw = norm[:, ch_idx["FLOWCOOLPRESSURE"]]
+            p_const = bool(np.isnan(p_raw).all())
+            p_clip = np.zeros(len(p_raw), dtype=np.float64) if p_const else np.clip(np.nan_to_num(p_raw, nan=0.0), -ROBUST_Z_CLIP, ROBUST_Z_CLIP)
+        else:
+            p_const = True
+            p_clip = np.empty(0, dtype=np.float64)
+
+        csum_p = _prefix_sums(p_clip, 1) if not p_const else None
+        reset_baselines: list[dict[str, object]] = []
+        for r_t in src_resets:
+            r_tf = float(r_t)
+            win_end = min(r_tf + 24.0 * SECONDS_PER_HOUR, ref_end)
+            s_i = int(np.searchsorted(etch_times, r_tf, side="left"))
+            e_i = int(np.searchsorted(etch_times, win_end, side="right"))
+            cnt = e_i - s_i
+            p_sum = float(csum_p[e_i] - csum_p[s_i]) if (csum_p is not None and cnt > 0) else 0.0
+            bl = float(p_sum / cnt) if (not p_const and cnt >= 100) else None
+            reset_baselines.append({
+                "reset_ts": r_tf,
+                "n_rows": cnt,
+                "pressure_sum": round(p_sum, 6),
+                "pressure_baseline": bl,
+                "window_complete": bool(ref_end >= r_tf + 24.0 * SECONDS_PER_HOUR),
+            })
+
+        last_src = float(src_resets[-1]) if len(src_resets) > 0 else None
+        last_aux = float(aux_resets[-1]) if len(aux_resets) > 0 else None
+        last_aux2 = float(aux2_resets[-1]) if len(aux2_resets) > 0 else None
+        etch_rows_since_src = (
+            int(len(etch_times) - np.searchsorted(etch_times, last_src, side="left"))
+            if (last_src is not None and len(etch_times) > 0)
+            else 0
+        )
+        last_entry = reset_baselines[-1] if reset_baselines else None
+        pm_info: dict[str, object] = {
+            "ref_end_time": ref_end,
+            "last_source_reset_ts": last_src,
+            "last_aux_reset_ts": last_aux,
+            "last_aux2_reset_ts": last_aux2,
+            "etch_rows_since_source_reset": etch_rows_since_src,
+            "post_reset_pressure_count": int(last_entry["n_rows"]) if last_entry else 0,
+            "post_reset_pressure_sum": float(last_entry["pressure_sum"]) if last_entry else 0.0,
+            "post_reset_pressure_baseline": last_entry["pressure_baseline"] if last_entry else None,
+            "post_reset_window_complete": bool(last_entry["window_complete"]) if last_entry else False,
+            "source_reset_count": len(reset_baselines),
+            "source_reset_baselines": reset_baselines,
+        }
+        st.pm_baseline = pm_info
+        return pm_info
 
     def normalize_etching(self, tool_id: str, etching_df: pd.DataFrame) -> np.ndarray:
         """저장된 계층 기준을 적용해 식각 행의 5개 D0 센서를 비클리핑 z-점수로 변환한다."""
