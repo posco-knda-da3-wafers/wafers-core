@@ -1,8 +1,9 @@
 # 모델 → DB 핸드오프 명세서 (최종 `D0` 18피처+무가중 기준)
 
 > **기준 모델**: `Final_D0_unweighted` (`D0` 18피처, 불균형처리 `none`, 4초 HF 제외)
-> **근거 산출물**: `ml/scripts/25_final_system.py`, `ml/scripts/26_operating_point_sweep.py`, `outputs/all_tools/final_system/`, `outputs/all_tools/operating_points/`
-> **작성 원칙**: 읽기·설계 문서 전용 (코드 수정·재학습 없음, Stage 2 비활성, 고압은 R2/R4 규칙 전용)
+> **구현 패키지**: `ml/scripts/` (`config`, `data`, `features`, `model`, `alarm`, `explain`, `evaluate`, `streaming`, `train`, `predict`, `export_for_db`)
+> **DB 기준 스키마**: `db/sql/001_schema.sql` (PostgreSQL + TimescaleDB)
+> **근거 산출물**: `outputs/all_tools/final_system/`, `outputs/all_tools/operating_points/` (연구 단계 스크립트 `25_final_system.py`·`26_operating_point_sweep.py` 기준)
 
 ---
 
@@ -45,7 +46,7 @@
 | PM 카운터 ② | `ETCHAUXSOURCETIMER` | `DOUBLE` | 톱니 하강폭 `>= 0.5` 시 리셋 판정 | `hours_since_aux_reset` |
 | PM 카운터 ③ | `ETCHAUX2SOURCETIMER` | `DOUBLE` | 톱니 하강폭 `>= 0.5` 시 리셋 판정 | `hours_since_aux2_reset` |
 
-> **센서 10피처 계산 윈도우 요약** (`03_build_features.py` 기준):
+> **센서 10피처 계산 윈도우 요약** (`ml/scripts/features.py`·`streaming.py` 기준, **폴드별 3개 전처리기 `0.40/0.475/0.55` 필수**):
 > - `w100`: 동일 가동 세션(30분 이상 공백 미교차) 내 최근 식각 100행 (`MIN_ROWS_IN_WINDOW = 10` 미만 시 NULL).
 > - `6h` / `24h`: 체크포인트 직전 6시간/24시간 식각 행 기준 (`>= 10`행 미만 시 NULL).
 > - `drift_vs_post_reset`: 직전 `source_reset` 이후 최소 24h 경과 및 리셋 직후 24h 내 식각 행 `>= 100`개 충족 시 `mean_6h(FLOWCOOLPRESSURE) - reset_24h_baseline` (미충족 시 NULL).
@@ -288,23 +289,26 @@
   │     - raw_telemetry_4s: 최근 24h 식각 행(shutter=1) + 카운터 3종 (증분 상태 활용 시 최근 10분+롤링 버퍼)
   │     - fault_events: 해당 장비 최근 7d 병합 고장 이력 (fault_ts <= t)
   │
-  ├─ 2) 인과 18피처 + 신선도 + 고압 R2/R4 변수 계산
-  │     - 저장된 전처리 기준(계층 정규화 median/IQR, post-reset 24h 기준선) 적용
+  ├─ 2) 인과 18피처 + 신선도 + 고압 R2/R4 변수 계산 (features.py / streaming.py)
+  │     - 진입부 멱등성 가드: t <= last_checkpoint_ts(중복/역순)이면 상태·버퍼 변경 없이 즉시 skip
+  │     - 폴드별 3개 저장 전처리 기준(ref 0.40/0.475/0.55, 단일 복제 금지) 적용
   │     - window_age_minutes 산출 -> is_fresh = (window_age_minutes <= 30)
   │     - R2 = (last_nonfault_gap_hours >= 12.0) AND (hours_since_restart <= 2.0)
   │     - R4 = R2 OR (hours_since_fault_pressure_high <= 24.0)
+  │     - 재시작 워밍업 가드: 24h 센서 이력 미복원 시(warmup_ready=FALSE) 예측만 기록하고 발령·상태 전이 차단
   │
-  ├─ 3) 18개 네이티브 모델 앙상블 추론 (is_fresh=TRUE 시 필수, FALSE 시 NULL 또는 참고 기록)
+  ├─ 3) 18개 네이티브 모델 앙상블 추론 (model.py — 3폴드 입력 필수)
   │     - P1(6h): 3패밀리×3폴드(9모델) 추론 -> fold 가중평균(0.25/0.35/0.40) -> logit -> fam 가중평균 -> sigmoid
   │     - P2(24h): 동일 식 적용 (★ XGBoost는 반드시 저장된 best_iteration 기준 iteration_range=(0, bi+1) 적용!)
-  │     - predictions UPSERT (PK: tool_id, checkpoint_ts, model_version)
+  │     - predictions UPSERT (PK: tool_id, checkpoint_ts, model_version; checkpoint_ts = phm_ts(checkpoint_sec))
   │
-  ├─ 4) P1/P2 통합 디바운스 · 쿨다운 · 승격 상태머신 (alarm_state 행 잠금 SELECT ... FOR UPDATE)
+  ├─ 4) P1/P2 통합 디바운스 · 쿨다운 · 승격 상태머신 (alarm.py, alarm_state 행 잠금 SELECT ... FOR UPDATE)
+  │     - 상태시각 되감기 금지: t <= last_checkpoint_ts 입력 시 상태 불변
   │     - 연속성 판정: contiguous = (t - last_checkpoint_ts <= 900s [15분])
   │     - P1 카운터: if (is_fresh and p1_prob >= thr_p1): p1_consec = (p1_consec + 1 if contiguous else 1) else: 0
   │     - P2 카운터: if (is_fresh and p2_prob >= thr_p2): p2_consec = (p2_consec + 1 if contiguous else 1) else: 0
   │     - deb_p1 = (p1_consec >= 2), deb_p2 = (p2_consec >= 2)
-  │     - 발령 분기 (20_integrated_diagnosis.py::run_combined_p1_p2_state_machine 100% 일치):
+  │     - 발령 분기 (alarm.py::OperationalAlarmStateMachine, 연구 스크립트 20번과 100% 일치; 전역 bigint alarm_id 발급):
   │         [분기 A] deb_p1 == True:
   │           - if t < p1_active_until: P1 쿨다운 중 -> 재알림 억제
   │           - elif t < p2_active_until:
@@ -352,24 +356,29 @@
 | `outputs/all_tools/final_system/sample_alert_cards.json` | UI/백엔드 알람 카드 계약 예시 (5건) | **즉시 참조 가능** |
 | `outputs/all_tools/final_system/final_event_classification.csv` | 오프라인 테스트(70~100%) 사건 4분류 백필 데이터 (대시보드 데모용) | **즉시 적재 가능** |
 
-### 4-2. 운영 연동 전 추가 개발이 필요한 항목 (우선순위순)
+### 4-2. 패키징 구현 완료 현황 (`ml/scripts/`) 및 운영 잔여 과제
 
-| 우선순위 | 항목 | 현 코드 한계 / Codex 지적 근거 | 필요 개발 내용 |
+| 우선순위 | 항목 | 상태 | 구현 모듈 및 검증 내용 |
 |---|---|---|---|
-| **P0 (필수)** | **전처리 적합 상태(정규화·PM 기준) 직렬화** | `22_leakfree_reevaluation.py`가 폴드별 `(recipe, recipe_step) -> recipe -> tool` median/IQR 테이블을 메모리에서만 쓰고 버림 (`ref_*.parquet` 결과만 캐시). 신규 스트리밍 데이터에 그대로 추론 불가! | 폴드별(또는 확정 단일 기준) 5개 물리센서 강건 정규화 테이블(`norm_stats_fold{1,2,3}.json/parquet`) 추출·저장 및 `tool_feature_state` 초기 스냅샷 생성. |
-| **P0 (필수)** | **독립 네이티브 모델 로더 & XGB `iteration_range` 패키징** | `25_final_system.py`는 학습 직후 메모리 모델로 추론. `26_operating_point_sweep.py::predict_saved_model`에서 네이티브 로더 + XGB `booster.attr("best_iteration")` 기반 `iteration_range=(0, bi+1)`로 **재현 오차 0.0**을 검증했으나, 독립 추론 모듈로 분리되어 있지 않음. | `src/inference_engine.py` (가칭) 패키징: `manifest.json` 로드 → 18모델 로드 → XGB `iteration_range` 강제 적용 → 로짓 앙상블 출력 + 단위 테스트(25번 출력과 오차 `< 1e-6` 검증). |
-| **P0 (필수)** | **실시간 10분 스트리밍 피처 빌더** | `03_build_features.py`와 `22_leakfree_reevaluation.py`는 전체 장비 파일 일괄 배치 전용. | 10분 주기 증분 피처 계산기(5개 센서 + 3개 PM 카운터 + `fault_events` 조회 + `window_age_minutes` + `R2/R4` 공백 추적) 및 `tool_feature_state` DB 영속화. |
-| **P1 (핵심)** | **프로덕션 근사 앙상블 TreeSHAP 서비스** | `25_final_system.py::single_model_logit_shap_f32`는 학습 객체 기준. 네이티브 로드 모델(`lgb.Booster`, `xgb.Booster` + `iteration_range`, `CatBoostClassifier`)에서 동일 `pred_contrib=True` / `pred_contribs=True` / `ShapValues`를 호출하는 독립 모듈 필요. | 발령 발생 시점에만(일 ~3.3건) 9모델 SHAP 계산 후 `alarm_causes` 행 포맷으로 반환하는 서비스 + 가법성 검증(`max_err < 1e-4`). |
-| **P1 (핵심)** | **DB 적재 어댑터 · 상태머신 러너 · 고압 R2/R4 러너** | 현재 상태머신(`20::run_combined_p1_p2_state_machine`)과 R2/R4(`22::evaluate_pressure_high_leakfree`)는 오프라인 배열 일괄 처리. | DB 트랜잭션 기반 단건/배치 상태머신(`alarm_state` 행 잠금), `R2/R4` 규칙 실행기, 초기 메타/평가 CSV → DB 시딩(seeding) 스크립트. |
-| **P2 (운영)** | **테스트 구간 백필(Backfill) Export & 드리프트 감시** | 데모/대시보드 초기 화면용 과거 70~100% 시계열 `predictions`/`alarms`/`alarm_causes` 일괄 적재 파일이 아직 DB 포맷으로 추출되지 않음. | 25번 테스트 예측치 → `predictions`/`alarms`/`alarm_causes` CSV/JSONL 백필 익스포터 + 주간 FA/wk·피처 결측률 모니터링 잡. |
+| **P0** | **폴드별 3전처리기 적합 상태 JSON 직렬화** | **구현 완료** | `ml/scripts/features.py` (`FeaturePreprocessor.save_json/load_json`). 폴드별 `0.40/0.475/0.55` 3개 전처리기 강제(단일 복제 fallback 제거), `pytest` 3폴드 JSON 왕복 일치(`<1e-5`) 검증. |
+| **P0** | **독립 네이티브 모델 로더 & XGB `iteration_range`** | **구현 완료** | `ml/scripts/model.py` (`D0EnsembleModel.load`), `train.py`, `predict.py`. 18개 네이티브 모델 로드 시 XGB `iteration_range=(0, bi+1)` 및 3폴드 입력 강제, 연구 스크립트 `25_final_system.py` 대비 `<= 2.98e-08` 일치. |
+| **P0** | **실시간 10분 스트리밍 워커 (`ToolStreamState`)** | **구현 완료** | `ml/scripts/streaming.py` (`StreamingWorker`). 3폴드 D0 18피처 증분 계산, `t<=last_checkpoint_ts` 멱등 `skip`, 재시작 24h 워밍업 미충족 시 발령 차단(`require_warmup`/`warmup_window_start_ts`), 전역 `bigint` `alarm_id` 시퀀스 주입 지원. |
+| **P1** | **프로덕션 근사 앙상블 TreeSHAP 서비스** | **구현 완료** | `ml/scripts/explain.py` (`EnsembleTreeSHAPExplainer`, `to_alarm_causes_records`). 3폴드 네이티브 모델 직접 계산, `sample_alert_cards.json` 5건 전수 일치. |
+| **P1** | **운영 상태머신 · R2/R4 · 테스트 DB 백필 익스포터** | **구현 완료** | `ml/scripts/alarm.py` (`AlarmState` JSON 직렬화·되감기 금지·`parent_alarm_id`), `ml/scripts/export_for_db.py` — 70~100% 테스트 구간 CSV 4종(`predictions.csv` 377,421행, `alarms.csv` 431행, `alarm_causes.csv` 7,758행, `alarm_state_final.csv` 20행) 출력 및 `001_schema.sql` CHECK 전수 통과. |
+| **P2** | **운영 DB 적재 파이프라인 · 드리프트 감시** | **운영 잔여** | 실제 DB 서버에 `export_for_db.py` 출력 적재 및 실시간 스트리밍 DB 어댑터(`SELECT ... FOR UPDATE`, `nextval('alarms_alarm_id_seq')`) 연결, 주간 FA/wk·피처 결측률 모니터링, `maintenance_feedback` 재학습 환류. |
 
 ---
 
-## 5. DB 담당자에게 확인할 사항 (결정 필요 질문)
+## 5. DB 연동 결정 사항 (`db/sql/001_schema.sql` 기준)
 
-1. **RDBMS / 시계열 엔진 선택**: PostgreSQL(+TimescaleDB) / MySQL / SQLite 중 무엇을 쓰며, `JSONB`·파티셔닝·`SELECT ... FOR UPDATE` 행 잠금을 지원하는지?
-2. **시각 컬럼 규약**: PHM 2018 원본 `time`이 익명 정수 초(`BIGINT`)인데, DB에서는 (a) 기준일을 부여한 `TIMESTAMPTZ`로 변환할지, (b) `epoch_sec (BIGINT)`를 병행 저장할지?
-3. **운영 시나리오(배치 리플레이 vs 실시간 스트리밍)**: 현재 목표가 (a) PHM 2018 테스트 구간(70~100%)의 과거 결과를 DB에 **백필 적재**해 대시보드를 띄우는 것인지, (b) 10분 주기 **준실시간 시뮬레이션/추론 워커**까지 연동할 것인지? (a만 필요하면 P0 전처리 직렬화 없이 25번 결과 백필 익스포터만으로 즉시 완료 가능!)
-4. **고압 `R2`/`R4` 알림 정책**: `R2`는 재가동 후 2시간 동안 10분마다 조건이 참이 되는데, DB `alarms`에는 재가동 1건당 **최초 1회(예: 2h~12h dedup)**만 적재할지, `predictions` 플래그로만 두고 별도 규칙 테이블로 분리할지?
-5. **`predictions`의 `features_snapshot_json` 및 `alarm_causes` 저장 범위**: `predictions` 전 행에 18피처 스냅샷을 저장할지(발령 시점만 저장해 용량 절감할지), `alarm_causes`는 발령당 18피처 전체를 저장할지 Top-k(예: 이력 3 + 센서 5)만 저장할지?
-6. **운영점 프리셋(`FA_1.5` vs 가변)**: 대시보드에서 사용자가 운영점(6단계 `FA 0.5~4.0`, 예: R=5→`1.0`, R=10→`1.5`, R=20→`2.0`)을 전환할 수 있게 할지, `FA=1.5` 단일 고정으로 갈지?
+### 5-1. 확정 완료 항목
+1. **RDBMS / 시계열 엔진**: **PostgreSQL + TimescaleDB** 확정 (`predictions` 7일 단위 hypertable, `JSONB`, 행 잠금 지원).
+2. **시각 컬럼 규약**: 익명 정수 초(`checkpoint_sec` / `fired_sec BIGINT >= 0`)와 합성 표시 시각 `phm_ts(sec) = TIMESTAMPTZ '2000-01-01 00:00:00+00' + sec * INTERVAL '1 second'` 병행 저장 및 `CHECK` 강제 확정.
+3. **경보 ID 규약**: `alarms.alarm_id` (`BIGSERIAL`), `parent_alarm_id` (`BIGINT`), `alarm_state.active_alarm_id` (`BIGINT`), `alarm_causes.alarm_id` (`BIGINT`) — 전역 양의 정수 시퀀스로 통일(`streaming.py`의 `alarm_id_generator` 및 `export_for_db.py` 1-based 전역 ID 정합).
+4. **백필(70~100%) Export 및 `alarm_causes` 저장 범위**: `ml/scripts/export_for_db.py`로 오경보 포함 전 431건 발령과 전 경보 18피처 TreeSHAP(7,758행, `direction`/`rank_in_group`/`abs_share_pct` CHECK 충족), `alarm_state_final.csv`(20대) 생성 완료.
+
+### 5-2. 운영 단계 정책 확인 남음
+1. **실시간 스트리밍 전환 범위**: 대시보드 백필 데모 이후 10분 주기 준실시간 워커(`streaming.py`)를 DB 트랜잭션·메시지 큐와 어떤 주기로 연동할지.
+2. **고압 `R2`/`R4` 알림 채널 정책**: `predictions.r2_triggered`/`r4_triggered` 플래그 기록 외에 `alarms` 적재 시 재가동 1건당 쿨다운(기본 12h) 알림 정책 확정.
+3. **`predictions.features_snapshot_json` 저장 범위**: 전 체크포인트 저장 vs 발령 시점만 저장(용량 절감) 선택.
+4. **운영점 프리셋(`FA_1.5` vs 가변)**: 대시보드에서 6단계 운영점(`FA_0.5`~`FA_4.0`) 전환 UI를 노출할지, `FA_1.5_balanced` 단일 고정으로 운영할지.

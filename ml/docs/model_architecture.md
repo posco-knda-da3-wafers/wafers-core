@@ -14,24 +14,24 @@ flowchart LR
         FAULT["고장 이력 테이블 (fault_events)\n3유형: pressure_low, leak, pressure_high\n1h 연타 및 식각 20분 미만 병합"]
     end
 
-    subgraph FEAT["2. 10분 집계 및 D0 18피처 생성"]
-        AGG["10분 체크포인트 집계 및 계층 강건 정규화\n(recipe, step) -> recipe -> tool\n신선도 게이트: window_age <= 30분 (fresh)"]
-        F18["D0 18피처 벡터\n고장 이력 8개 + 10분 센서·PM 10개\n(4초 HF 및 FLOWCOOL_RESIDUAL 제외)"]
+    subgraph FEAT["2. 10분 집계 및 폴드별 3전처리기 D0 18피처 생성 (features.py / streaming.py)"]
+        AGG["폴드별 3개 FeaturePreprocessor (ref 0.40 / 0.475 / 0.55 필수)\n(recipe, step) -> recipe -> tool 계층 강건 정규화 (단일 복제 금지)\n신선도 게이트: window_age <= 30분 (fresh) · 재시작 24h 워밍업 검증"]
+        F18["폴드별 D0 18피처 벡터 x 3\n고장 이력 8개 + 10분 센서·PM 10개\n(4초 HF 및 FLOWCOOL_RESIDUAL 제외)"]
     end
 
-    subgraph ENS["3. 3-GBDT x 3폴드 앙상블 (총 18모델, 무가중)"]
+    subgraph ENS["3. 3-GBDT x 3폴드 앙상블 (model.py, 총 18모델, 무가중)"]
         P1M["P1 (6h) 9모델\nLGB 3 + XGB 3 (iteration_range) + Cat 3"]
         P2M["P2 (24h) 9모델\nLGB 3 + XGB 3 (iteration_range) + Cat 3"]
         LOGIT["폴드 가중 평균 b=[0.25, 0.35, 0.40]\n패밀리 로짓 가중 결합\nsigmoid(sum a_f * logit(sum b_k * p_fk))"]
     end
 
-    subgraph OPS["4. 임계값 및 통합 운영 상태머신"]
+    subgraph OPS["4. 임계값 및 통합 운영 상태머신 (alarm.py)"]
         THR["55~70% OOS 보정 임계값 (기본 FA 1.5)\nP1(6h) >= 0.180233 (0.8 FA/wk)\nP2(24h) >= 0.273669 (1.5 FA/wk)"]
-        SM["운영 상태머신 (alarm_state 영속)\nfresh + 2연속 디바운스(20분)\n+ 12h active/쿨다운\n+ P2 쿨다운 중 P1 긴급 승격"]
+        SM["운영 상태머신 (alarm_state 영속)\nt <= last_ts 멱등 skip (되감기 금지) + 24h 워밍업 게이트\nfresh + 2연속 디바운스(20분) + 12h 쿨다운 + P1 승격"]
     end
 
-    subgraph DIAG["5. 경보 발령 및 원인 진단"]
-        ALM["경보 발령 3등급\nP1_new / P2_new / P1_escalation\nactive 만료: t + 12h"]
+    subgraph DIAG["5. 경보 발령 및 원인 진단 (explain.py)"]
+        ALM["경보 발령 3등급 (전역 bigint alarm_id + parent_alarm_id)\nP1_new / P2_new / P1_escalation\nactive 만료: t + 12h"]
         SHAP["온디맨드 근사 앙상블 TreeSHAP\n해당 P1/P2 9모델 합산 (경계 일치 98.2%)\n이력 75.4% / 센서 24.6% (음수 포함)\n6개 설비 부위 및 권장 조치 매핑"]
     end
 
@@ -104,22 +104,26 @@ flowchart LR
 
 ---
 
-## 3. 운영 상태머신 전이 흐름 (`P1/P2` 통합 + 긴급 승격)
+## 3. 운영 상태머신 전이 흐름 (`P1/P2` 통합 + 멱등성·워밍업·승격, `alarm.py` / `streaming.py`)
 
 ```mermaid
 flowchart TD
-    START["10분 체크포인트 t 입력 (is_fresh, p1_prob, p2_prob)"] --> CHK{"is_fresh == True\nAND 연속 격자 <= 15분?"}
+    START["10분 체크포인트 t 입력 (is_fresh, p1_prob, p2_prob)"] --> IDEM{"t <= last_checkpoint_ts?"}
+    IDEM -- "예 (중복/역순)" --> SKIP["skip (상태·버퍼·alarm_id 미변경, 되감기 금지)"]
+    IDEM -- "아니오" --> WARM{"재시작 후 24h 센서 이력\n워밍업 완료(warmup_ready)?"}
+    WARM -- "아니오" --> WBLK["발령 및 상태머신 전이 차단\n(warmup_incomplete, 예측만 기록)"]
+    WARM -- "예" --> CHK{"is_fresh == True\nAND 연속 격자 <= 15분?"}
     CHK -- "아니오" --> RST["p1_consec = 0, p2_consec = 0\n발령 없음 (판단 보류)"]
     CHK -- "예" --> DEB["연속 카운터 갱신\ndeb_p1 = (p1_consec >= 2)\ndeb_p2 = (p2_consec >= 2)"]
     DEB --> P1CHK{"deb_p1 == True?"}
     P1CHK -- "예" --> P1CD{"t < p1_active_until?"}
     P1CD -- "예 (P1 쿨다운 중)" --> SUP1["재알림 억제"]
     P1CD -- "아니오" --> P2CD1{"t < p2_active_until?"}
-    P2CD1 -- "예 (P2 쿨다운 중)" --> ESC["P1_escalation 긴급 승격 발령\np1_until = t + 12h\np2_until = max(p2_until, t + 12h)\nTreeSHAP(P1 9모델) 생성"]
-    P2CD1 -- "아니오" --> P1NEW["P1_new 신규 긴급 발령\np1_until = t + 12h, p2_until = t + 12h\nTreeSHAP(P1 9모델) 생성"]
+    P2CD1 -- "예 (P2 쿨다운 중)" --> ESC["P1_escalation 긴급 승격 발령 (전역 bigint alarm_id, parent_alarm_id 연계)\np1_until = t + 12h, p2_until = max(p2_until, t + 12h)\nTreeSHAP(P1 9모델) 생성"]
+    P2CD1 -- "아니오" --> P1NEW["P1_new 신규 긴급 발령 (전역 bigint alarm_id)\np1_until = t + 12h, p2_until = t + 12h\nTreeSHAP(P1 9모델) 생성"]
     P1CHK -- "아니오" --> P2CHK{"deb_p2 == True?"}
     P2CHK -- "아니오" --> NOOP["발령 없음"]
     P2CHK -- "예" --> P2CD2{"t < p2_active_until?"}
     P2CD2 -- "예 (P2/P1 쿨다운 중)" --> SUP2["재알림 억제"]
-    P2CD2 -- "아니오" --> P2NEW["P2_new 신규 예방 발령\np2_until = t + 12h\nTreeSHAP(P2 9모델) 생성"]
+    P2CD2 -- "아니오" --> P2NEW["P2_new 신규 예방 발령 (전역 bigint alarm_id)\np2_until = t + 12h\nTreeSHAP(P2 9모델) 생성"]
 ```
