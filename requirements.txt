@@ -1,0 +1,21 @@
+# wafers-core 로컬 개발/분석용 전체 의존성 (Python 3.12)
+# 설치: pip install -r requirements.txt  (또는 conda env create -f environment.yml)
+#
+# 의존성을 두 파일로 나눈 이유
+# - api/requirements.txt : Docker 이미지에 들어가는 API 실행용 최소 패키지
+# - requirements.txt(이 파일): 위 내용 + 분석용(Jupyter, 시각화) = 팀원 로컬 환경
+# 팀원은 이 파일 하나만 설치하면 전부 설치되고, Docker 이미지는 가볍게 유지된다.
+# API 관련 패키지/버전은 api/requirements.txt 에서만 수정할 것 (중복 기재 금지).
+
+-r api/requirements.txt
+
+# --- Data / ML ---
+numpy==2.5.5
+pandas==3.1.1
+scikit-learn==1.9.1
+
+# --- Visualization / Notebook (로컬 분석 전용, Docker 이미지에는 불포함) ---
+matplotlib==3.11.2
+seaborn==0.13.2
+notebook==7.6.5
+ipykernel==7.4.0
