@@ -325,26 +325,42 @@ class D0EnsembleModel:
     config_fingerprint: str = ""
     model_name: str = "Final_D0_unweighted"
 
-    def _resolve_fold_matrices(self, X: np.ndarray | pd.DataFrame | list[np.ndarray] | list[pd.DataFrame]) -> list[np.ndarray]:
+    def _resolve_fold_matrices(self, X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...]) -> list[np.ndarray]:
+        """폴드별(ref<=0.40/0.475/0.55) 3개 입력 행렬을 검증·변환한다 (단일 입력 복제 fallback 금지)."""
         n_folds = len(self.fold_weights)
-        if isinstance(X, (list, tuple)):
-            assert len(X) == n_folds, f"폴드 입력 수 불일치: {len(X)} vs {n_folds}"
-            mats = []
-            for item in X:
-                arr = item[self.features].to_numpy(dtype=np.float32) if isinstance(item, pd.DataFrame) else np.asarray(item, dtype=np.float32)
-                mats.append(arr)
-            return mats
-        arr = X[self.features].to_numpy(dtype=np.float32) if isinstance(X, pd.DataFrame) else np.asarray(X, dtype=np.float32)
-        if arr.ndim == 1:
-            arr = arr[None, :]
-        return [arr] * n_folds
+        if not isinstance(X, (list, tuple)):
+            raise ValueError(
+                f"폴드별 {n_folds}개 입력(list/tuple)이 필요합니다 (단일 전처리기·단일 행렬 복제 fallback 금지)."
+            )
+        if len(X) != n_folds:
+            raise ValueError(f"폴드 입력 수 불일치: 받은 개수={len(X)}, 기대 개수={n_folds}")
+
+        mats: list[np.ndarray] = []
+        n_rows: int | None = None
+        for k_idx, item in enumerate(X):
+            if isinstance(item, pd.DataFrame):
+                arr = item[self.features].to_numpy(dtype=np.float32)
+            else:
+                arr = np.asarray(item, dtype=np.float32)
+            if arr.ndim == 1:
+                arr = arr[None, :]
+            if arr.ndim != 2 or arr.shape[1] != len(self.features):
+                raise ValueError(
+                    f"폴드 {k_idx + 1} 입력 차원 오류: shape={arr.shape}, 기대 열 수={len(self.features)}"
+                )
+            if n_rows is None:
+                n_rows = arr.shape[0]
+            elif arr.shape[0] != n_rows:
+                raise ValueError(f"폴드 간 행 수 불일치: fold1={n_rows} vs fold{k_idx + 1}={arr.shape[0]}")
+            mats.append(arr)
+        return mats
 
     def predict_track(
         self,
         window_hours: int,
-        X: np.ndarray | pd.DataFrame | list[np.ndarray] | list[pd.DataFrame],
+        X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...],
     ) -> tuple[np.ndarray, np.ndarray]:
-        """지정 트랙(6 또는 24)의 (ens_prob, ens_logit) 반환."""
+        """지정 트랙(6 또는 24)의 (ens_prob, ens_logit) 반환 (3폴드 입력 필수)."""
         mats = self._resolve_fold_matrices(X)
         fold_preds: dict[str, list[np.ndarray]] = {fam: [] for fam in FAMILIES}
         for fam in FAMILIES:
@@ -354,9 +370,9 @@ class D0EnsembleModel:
 
     def predict_proba(
         self,
-        X: np.ndarray | pd.DataFrame | list[np.ndarray] | list[pd.DataFrame],
+        X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...],
     ) -> dict[str, np.ndarray]:
-        """P1(6h) 및 P2(24h) 확률·로짓을 함께 반환한다."""
+        """P1(6h) 및 P2(24h) 확률·로짓을 함께 반환한다 (3폴드 입력 필수)."""
         p1, l1 = self.predict_track(6, X)
         p2, l2 = self.predict_track(24, X)
         return {"p1_prob": p1, "p1_logit": l1, "p2_prob": p2, "p2_logit": l2}

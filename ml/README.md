@@ -57,15 +57,24 @@ python ml/scripts/train.py \
 ```
 
 ### 2) 배치 추론·경보·원인진단 (`predict.py`)
+> **폴드 전처리 규칙**: 3-Fold 확장창 모델이므로 반드시 폴드별 3개 전처리기(`0.40`, `0.475`, `0.55`) 또는 3개 폴드 피처 파일이 필요하며, 단일 전처리기 복제 fallback은 금지됩니다.
+
 ```bash
+# 원천 4초 parquet + 폴드별 3개 전처리기 JSON 디렉터리
 python ml/scripts/predict.py \
   --models-dir outputs/all_tools/final_system/models \
   --raw-tool-parquet ml/data/interim/01M02.parquet \
   --tool-id 01M02 \
   --faults-parquet ml/data/interim/faults.parquet \
-  --preprocessor-json outputs/all_tools/final_system/models/preprocessors/preprocessor_fold3_ref0.550.json \
+  --preprocessors-dir outputs/all_tools/final_system/models/preprocessors \
   --preset FA_1.5 \
   --out-dir outputs/inference_01M02
+
+# 사전 계산된 폴드별 3개 피처 parquet 디렉터리
+python ml/scripts/predict.py \
+  --models-dir outputs/all_tools/final_system/models \
+  --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache \
+  --out-dir outputs/inference_all
 ```
 
 ### 3) 테스트 평가 (`evaluate.py`)
@@ -102,10 +111,20 @@ from model import D0EnsembleModel
 from streaming import StreamingWorker
 
 ens = D0EnsembleModel.load("outputs/all_tools/final_system/models")
-prep = FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold3_ref0.550.json")
-worker = StreamingWorker(ensemble=ens, preprocessors=prep, model_version="d0_unweighted_v1.0")
+preps = [
+    FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold1_ref0.400.json"),
+    FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold2_ref0.475.json"),
+    FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold3_ref0.550.json"),
+]
+# alarm_id_generator에는 DB `SELECT nextval('alarms_alarm_id_seq')` 등 전역 양의 정수 시퀀스 주입 권장
+worker = StreamingWorker(ensemble=ens, preprocessors=preps, model_version="d0_unweighted_v1.0")
+
+# 재시작 복원 시 최근 24h 원천 텔레메트리(warmup_raw_df)와 조회 시작 시각(warmup_window_start_ts)으로 복원 필수
+# (24h 이력 미복원 시 `warmup_ready=False`로 발령 자동 차단, `require_warmup=True`로 즉시 예외 강제 가능)
+# worker.load_state(saved_stream_state, warmup_raw_df=last_24h_raw_df, warmup_window_start_ts=t_last - 86400, require_warmup=True)
 
 # 10분 주기 체크포인트마다 새 4초 청크 + 신규 병합 고장 전달
+# (t <= last_checkpoint_ts 중복/역순 입력은 상태 변경 없이 skipped=True로 멱등 처리)
 payload = worker.process_checkpoint(
     tool_id="01M02",
     checkpoint_time=t_cp,
@@ -114,7 +133,7 @@ payload = worker.process_checkpoint(
 )
 # DB 적재 대상:
 #   payload["prediction"]   -> predictions 테이블
-#   payload["alarm"]        -> alarms 테이블 (발령 시 dict, 미발령 시 None)
+#   payload["alarm"]        -> alarms 테이블 (전역 고유 bigint alarm_id + parent_alarm_id)
 #   payload["alarm_causes"] -> alarm_causes 테이블 (6개 설비 부위 SHAP 분해)
 #   payload["alarm_state"]  -> alarm_state 테이블 (JSON 직렬화 상태)
 #   payload["stream_state"] -> 워커 영속 상태 (재시작 시 worker.load_state(...)로 복구)

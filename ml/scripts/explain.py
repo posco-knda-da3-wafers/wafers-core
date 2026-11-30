@@ -246,12 +246,12 @@ class EnsembleTreeSHAPExplainer:
     def compute_shap(
         self,
         window_hours: int,
-        X: np.ndarray | pd.DataFrame | list[np.ndarray] | list[pd.DataFrame],
+        X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...],
         row_indices: np.ndarray | list[int] | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """
         지정 트랙(6 또는 24)의 근사 앙상블 TreeSHAP (phi [N, 18], base_logit [N]) 반환.
-        단일 행렬 또는 3폴드 리스트 입력을 모두 지원한다.
+        폴드별(ref<=0.40/0.475/0.55) 3개 입력 시퀀스가 필수이다.
         """
         mats = self.ensemble._resolve_fold_matrices(X)
         n_total = mats[0].shape[0]
@@ -277,7 +277,7 @@ class EnsembleTreeSHAPExplainer:
     def explain_rows(
         self,
         window_hours: int,
-        X: np.ndarray | pd.DataFrame | list[np.ndarray] | list[pd.DataFrame],
+        X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...],
         row_indices: np.ndarray | list[int] | None = None,
         ens_logits: np.ndarray | None = None,
         display_fold_idx: int = -1,
