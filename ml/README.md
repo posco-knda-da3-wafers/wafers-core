@@ -27,9 +27,7 @@ ml/
 │   ├── train.py             # 얇은 학습·보정 CLI
 │   ├── predict.py           # 얇은 배치 추론·경보·SHAP CLI
 │   └── export_for_db.py     # 70~100% 테스트 구간 DB 적재용 CSV 4종 출력 CLI
-├── tests/
-│   └── test_equivalence.py  # 외부 기준 산출물과의 동등성 및 안전장치 pytest 검증
-└── docs/                    # 검토 보고서, 아키텍처 다이어그램, DB 스키마 넘김 문서, EDA 노트북
+└── docs/                    # 최종 모델 검토 보고서, 아키텍처 다이어그램, DB 연동 명세서
 ```
 
 > 데이터(`ml/data/`)와 모델/출력물(`outputs/`)은 `.gitignore` 대상이며 저장소에 커밋하지 않습니다.
@@ -138,26 +136,6 @@ payload = worker.process_checkpoint(
 #   payload["alarm_state"]  -> alarm_state 테이블 (JSON 직렬화 상태)
 #   payload["stream_state"] -> 워커 영속 상태 (재시작 시 worker.load_state(...)로 복구)
 ```
-
----
-
-## 동등성 검증 (`pytest`)
-
-저장소 루트(`outputs/`, `ml/data/interim/`) 또는 외부 기준 결과 디렉터리(환경변수 `ML_REFERENCE_DIR` 지정)를 사용해 저장 모델·피처·경보·SHAP의 수치 일치를 검증합니다.
-
-```bash
-# 저장소 내부 산출물 기준 (산출물 미존재 시 외부 참조 의존 테스트는 자동 skip)
-pytest -v ml/tests/test_equivalence.py
-
-# 외부 기준 결과 디렉터리 지정 시
-ML_REFERENCE_DIR=/path/to/reference_artifacts pytest -v ml/tests/test_equivalence.py
-```
-
-- 네이티브 18모델 로더 확률 일치 (`<= 1e-6`, XGBoost `iteration_range` 검증 포함)
-- `features.py` + `FeaturePreprocessor` 3폴드 JSON 직렬화 왕복 일치 (`< 1e-5`, 결측 마스크 100% 일치)
-- `alarm.py` 증분 `step()`(JSON 왕복) == 배치 `run_batch()` == 기준 사건 4분류(70.3% / 44.3% / 1.07)
-- `explain.py` 근사 TreeSHAP 카드 일치 (`sample_alert_cards.json` 기준)
-- `streaming.py` 10분 증분 워커 E2E, 멱등성/역순 방어, 24h 워밍업 차단, 전역 `alarm_id` 검증
 
 ---
 
