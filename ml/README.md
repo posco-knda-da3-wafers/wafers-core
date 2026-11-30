@@ -34,6 +34,62 @@ ml/
 
 ---
 
+## 모델 설치
+
+사전 학습된 최종 모델 번들(`wafers_model_v1.zip`, 버전 `d0_unweighted_v1.0`)은 대용량 바이너리 관리 정책상 Git에 포함하지 않고 **팀 공유 구글 드라이브**에서 배포합니다.
+
+### 1) 다운로드 및 압축 해제
+1. 팀 구글 드라이브에서 `wafers_model_v1.zip`을 다운로드합니다.
+2. 저장소 루트(`wafers-core/`) 기준 **`outputs/models/`** 디렉터리에 압축을 해제합니다 (`outputs/`는 `.gitignore` 대상이므로 커밋되지 않습니다).
+
+```powershell
+# PowerShell (저장소 루트에서 실행)
+Expand-Archive -Path wafers_model_v1.zip -DestinationPath outputs/models -Force
+```
+
+```bash
+# Bash / macOS / Linux (저장소 루트에서 실행)
+unzip -o wafers_model_v1.zip -d outputs/models
+```
+
+압축 해제 후 아래와 같은 구조가 되면 설치가 완료됩니다.
+
+```text
+outputs/models/
+├── VERSION.txt                                       # 모델 버전, config_fingerprint, 생성일, SHA-256 목록
+├── final_ensemble_manifest.json                      # 18피처 순서, 가중치, 임계값, 18개 모델 파일 목록
+├── feature_subsystem_mapping_18.csv                  # 18피처 -> 6개 설비 부위·권장 조치 매핑
+├── p1_6h_{lgb,xgb,cat}_fold{1,2,3}.{txt,json,cbm}    # P1(6h) 9개 네이티브 모델
+├── p2_24h_{lgb,xgb,cat}_fold{1,2,3}.{txt,json,cbm}   # P2(24h) 9개 네이티브 모델
+└── preprocessors/
+    ├── preprocessor_fold1_ref0.400.json              # Fold 1 계층 정규화 + PM 기준선
+    ├── preprocessor_fold2_ref0.475.json              # Fold 2 계층 정규화 + PM 기준선
+    └── preprocessor_fold3_ref0.550.json              # Fold 3 계층 정규화 + PM 기준선
+```
+
+### 2) 기본 경로 및 환경변수 설정
+별도 설정 없이 `outputs/models/`에 압축을 해제하면 모든 CLI(`predict.py`, `evaluate.py`, `export_for_db.py`)와 `D0EnsembleModel.load()`가 기본 경로를 자동으로 사용합니다. 다른 경로에 모델을 배치할 경우 환경변수 또는 CLI 인자(`--models-dir`, `--preprocessors-dir`)로 지정할 수 있습니다.
+
+| 항목 | 환경변수 | 기본값 | 설명 |
+|---|---|---|---|
+| 모델 번들 디렉터리 | `WAFERS_MODELS_DIR` | `<repo>/outputs/models` | 18개 네이티브 모델 및 `final_ensemble_manifest.json` 위치 |
+| 폴드 전처리기 디렉터리 | `WAFERS_PREPROCESSORS_DIR` | `<WAFERS_MODELS_DIR>/preprocessors` | 폴드별 3개 전처리기 JSON 위치 (`predict.py`는 미지정 시 `<models-dir>/preprocessors` 자동 탐색) |
+| 원천 데이터 디렉터리 | `PHM_RAW_DIR` | `<repo>/ml/data/raw/phm_data_challenge_2018` | PHM 2018 원천 CSV 위치 |
+
+```powershell
+# PowerShell 환경변수 재정의 예시
+$env:WAFERS_MODELS_DIR = "/path/to/wafers_models"
+$env:WAFERS_PREPROCESSORS_DIR = "/path/to/wafers_models/preprocessors"
+```
+
+```bash
+# Bash 환경변수 재정의 예시
+export WAFERS_MODELS_DIR="/path/to/wafers_models"
+export WAFERS_PREPROCESSORS_DIR="/path/to/wafers_models/preprocessors"
+```
+
+---
+
 ## CLI 사용법
 
 저장소 루트(`wafers-core/`)에서 실행합니다.
@@ -43,14 +99,14 @@ ml/
 # 원천 interim parquet에서 전처리기 JSON + D0 18피처 + 18모델 일괄 학습
 python ml/scripts/train.py \
   --interim-dir ml/data/interim \
-  --out-dir outputs/final_system/models \
+  --out-dir outputs/models \
   --evaluate
 
 # 사전 계산된 폴드 피처 캐시(ref_{0.400,0.475,0.550}.parquet) 재사용 시 (~45초)
 python ml/scripts/train.py \
   --fold-cache-dir outputs/fold_cache \
   --manifest-path ml/data/interim/manifest.json \
-  --out-dir outputs/final_system/models \
+  --out-dir outputs/models \
   --evaluate
 ```
 
@@ -60,17 +116,17 @@ python ml/scripts/train.py \
 ```bash
 # 원천 4초 parquet + 폴드별 3개 전처리기 JSON 디렉터리
 python ml/scripts/predict.py \
-  --models-dir outputs/final_system/models \
+  --models-dir outputs/models \
   --raw-tool-parquet ml/data/interim/01M02.parquet \
   --tool-id 01M02 \
   --faults-parquet ml/data/interim/faults.parquet \
-  --preprocessors-dir outputs/final_system/models/preprocessors \
+  --preprocessors-dir outputs/models/preprocessors \
   --preset FA_1.5 \
   --out-dir outputs/inference_01M02
 
 # 사전 계산된 폴드별 3개 피처 parquet 디렉터리
 python ml/scripts/predict.py \
-  --models-dir outputs/final_system/models \
+  --models-dir outputs/models \
   --fold-cache-dir outputs/fold_cache \
   --out-dir outputs/inference_all
 ```
@@ -78,7 +134,7 @@ python ml/scripts/predict.py \
 ### 3) 테스트 평가 (`evaluate.py`)
 ```bash
 python ml/scripts/evaluate.py \
-  --models-dir outputs/final_system/models \
+  --models-dir outputs/models \
   --fold-cache-dir outputs/fold_cache \
   --manifest-path ml/data/interim/manifest.json \
   --with-ci
@@ -87,7 +143,7 @@ python ml/scripts/evaluate.py \
 ### 4) DB 적재용 70~100% 테스트 CSV 출력 (`export_for_db.py`)
 ```bash
 python ml/scripts/export_for_db.py \
-  --models-dir outputs/final_system/models \
+  --models-dir outputs/models \
   --fold-cache-dir outputs/fold_cache \
   --manifest-path ml/data/interim/manifest.json \
   --out-dir outputs/db_export
@@ -104,15 +160,17 @@ python ml/scripts/export_for_db.py \
 import sys
 sys.path.insert(0, "ml/scripts")
 
+from config import FINAL_MODELS_DIR, PREPROCESSORS_DIR
 from features import FeaturePreprocessor
 from model import D0EnsembleModel
 from streaming import StreamingWorker
 
-ens = D0EnsembleModel.load("outputs/final_system/models")
+# 기본 경로(outputs/models) 또는 WAFERS_MODELS_DIR / WAFERS_PREPROCESSORS_DIR 환경변수 자동 사용
+ens = D0EnsembleModel.load(FINAL_MODELS_DIR)
 preps = [
-    FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold1_ref0.400.json"),
-    FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold2_ref0.475.json"),
-    FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold3_ref0.550.json"),
+    FeaturePreprocessor.load_json(PREPROCESSORS_DIR / "preprocessor_fold1_ref0.400.json"),
+    FeaturePreprocessor.load_json(PREPROCESSORS_DIR / "preprocessor_fold2_ref0.475.json"),
+    FeaturePreprocessor.load_json(PREPROCESSORS_DIR / "preprocessor_fold3_ref0.550.json"),
 ]
 # alarm_id_generator에는 DB `SELECT nextval('alarms_alarm_id_seq')` 등 전역 양의 정수 시퀀스 주입 권장
 worker = StreamingWorker(ensemble=ens, preprocessors=preps, model_version="d0_unweighted_v1.0")
