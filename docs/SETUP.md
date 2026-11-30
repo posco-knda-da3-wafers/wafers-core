@@ -6,6 +6,7 @@ Windows + Docker Desktop 설치 완료를 전제로 합니다. 명령어는 Powe
 ## 버전
 
 ### v1.0.0 (26/11/30)
+
 - 최초 작성
 - Git clone, conda 가상환경(`wafers`) 세팅
 - `.env` 생성, Docker Compose로 DB + API 기동
@@ -63,11 +64,11 @@ copy .env.example .env
 
 `.env`를 열어 값을 수정합니다.
 
-| 항목 | 설명 |
-|---|---|
-| `POSTGRES_PASSWORD` | `change_me`를 본인이 쓸 비밀번호로 변경 |
-| `DB_PORT` | 내 PC의 5432가 이미 사용 중이면 `5433` 등으로 변경 |
-| `API_PORT` | 내 PC의 8000이 이미 사용 중이면 변경 (이후 주소의 8000도 같이 바꿔서 접속) |
+| 항목                  | 설명                                                                       |
+| --------------------- | -------------------------------------------------------------------------- |
+| `POSTGRES_PASSWORD` | `change_me`를 본인이 쓸 비밀번호로 변경                                  |
+| `DB_PORT`           | 내 PC의 5432가 이미 사용 중이면 `5433` 등으로 변경                       |
+| `API_PORT`          | 내 PC의 8000이 이미 사용 중이면 변경 (이후 주소의 8000도 같이 바꿔서 접속) |
 
 > DB 데이터는 각자 PC의 Docker 볼륨에 저장되므로 팀원끼리 비밀번호가 달라도 됩니다.
 
@@ -147,23 +148,23 @@ python scripts/seed_test_data.py --n 50
 
 ## 6. 종료 / 초기화
 
-| 목적 | 명령 |
-|---|---|
-| 잠시 중지 (데이터 유지) | `docker compose stop` |
-| 다시 시작 | `docker compose start` |
-| 컨테이너 삭제 (데이터 유지) | `docker compose down` |
+| 목적                                | 명령                       |
+| ----------------------------------- | -------------------------- |
+| 잠시 중지 (데이터 유지)             | `docker compose stop`    |
+| 다시 시작                           | `docker compose start`   |
+| 컨테이너 삭제 (데이터 유지)         | `docker compose down`    |
 | **DB 데이터까지 완전 초기화** | `docker compose down -v` |
 
 > `down -v`는 저장된 DB 데이터가 모두 삭제됩니다.
 
 ## 7. 트러블슈팅
 
-| 증상 | 원인 / 해결 |
-|---|---|
-| `error during connect` / `docker daemon is not running` | Docker Desktop 앱이 꺼져 있음 → 실행 후 Engine running 확인 |
-| `port is already allocated` / `bind: address already in use` | 포트 충돌 → `.env`의 `DB_PORT` 또는 `API_PORT` 변경 후 `docker compose up -d` |
-| 변수가 비어 있다는 경고, DB 접속 실패 | `.env` 파일이 없음/오타 → 3단계 다시 진행 |
-| `/health/db`가 503 | DB가 아직 기동 중이면 잠시 후 재시도. `docker compose logs db`로 확인 |
-| `.env`의 비밀번호를 바꿨는데 DB 접속 실패 | 기존 볼륨에 이전 비밀번호가 남아 있음 → `docker compose down -v` 후 다시 `up -d --build` |
-| `conda activate wafers`가 안 됨 | PowerShell 대신 Anaconda Prompt 사용, 또는 `conda init powershell` 후 터미널 재시작 |
-| 라이브러리 import 오류 | `conda env update -f environment.yml --prune` 후 VS Code 인터프리터가 `wafers`인지 확인 |
+| 증상                                                             | 원인 / 해결                                                                                   |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `error during connect` / `docker daemon is not running`      | Docker Desktop 앱이 꺼져 있음 → 실행 후 Engine running 확인                                  |
+| `port is already allocated` / `bind: address already in use` | 포트 충돌 → `.env`의 `DB_PORT` 또는 `API_PORT` 변경 후 `docker compose up -d`        |
+| 변수가 비어 있다는 경고, DB 접속 실패                            | `.env` 파일이 없음/오타 → 3단계 다시 진행                                                  |
+| `/health/db`가 503                                             | DB가 아직 기동 중이면 잠시 후 재시도. `docker compose logs db`로 확인                       |
+| `.env`의 비밀번호를 바꿨는데 DB 접속 실패                      | 기존 볼륨에 이전 비밀번호가 남아 있음 → `docker compose down -v` 후 다시 `up -d --build` |
+| `conda activate wafers`가 안 됨                                | PowerShell 대신 Anaconda Prompt 사용, 또는 `conda init powershell` 후 터미널 재시작         |
+| 라이브러리 import 오류                                           | `conda env update -f environment.yml --prune` 후 VS Code 인터프리터가 `wafers`인지 확인   |
