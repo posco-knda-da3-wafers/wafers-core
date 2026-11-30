@@ -37,7 +37,7 @@ def decompose_shap_row(
 ) -> dict:
     """
     단일 경보 시점의 18피처 근사 앙상블 TreeSHAP 벡터를
-    이력 vs 5개 센서 부위로 분해한다 (음수·보호요인 원값 보존, 25번과 100% 동일).
+    이력 vs 5개 센서 부위로 분해한다 (음수·보호요인 원값 보존).
     """
     fcols = list(feature_names)
     phi = np.asarray(phi_row, dtype=np.float64)

@@ -9,7 +9,7 @@ train.py
   python ml/scripts/train.py --interim-dir ml/data/interim --out-dir outputs/d0_retrained
 
   # 2) 이미 생성된 폴드 피처 캐시(ref_{0.400,0.475,0.550}.parquet) 재사용 학습 (~45초)
-  python ml/scripts/train.py --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache ^
+  python ml/scripts/train.py --fold-cache-dir outputs/fold_cache ^
       --manifest-path ml/data/interim/manifest.json --out-dir outputs/d0_retrained --evaluate
 """
 from __future__ import annotations

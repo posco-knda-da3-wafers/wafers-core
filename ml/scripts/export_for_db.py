@@ -12,8 +12,8 @@ PostgreSQL/TimescaleDB(`db/sql/001_schema.sql`) 적재용 CSV 4종을 생성하�
 
 실행 예:
   python ml/scripts/export_for_db.py \
-      --models-dir outputs/all_tools/final_system/models \
-      --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache \
+      --models-dir outputs/final_system/models \
+      --fold-cache-dir outputs/fold_cache \
       --manifest-path ml/data/interim/manifest.json \
       --out-dir outputs/db_export
 """
@@ -56,7 +56,7 @@ def _classify_dispatches(
     window_hours: int = 24,
 ) -> dict[int, dict]:
     """
-    20/25번 evaluate_active_interval_track과 동일한 사건-발령 매칭 로직으로
+    evaluate_active_interval_track과 동일한 사건-발령 매칭 로직으로
     모든 발령(dispatch_id)의 사후 매칭 상태(new_alarm/covered_by_active/late/false_alarm)와
     선행시간(dispatch_fire_lead_hours, lead_hours_effective)을 산출한다.
     """
@@ -250,7 +250,7 @@ def export_test_for_db(
 
             dispatches.append({
                 "alarm_id": aid,
-                "dispatch_id": aid - 1,  # 0-based 25번 dispatch_id 대응
+                "dispatch_id": aid - 1,  # 0-based 내부 dispatch_id 대응
                 "row_idx": int(pos),
                 "tool": tid,
                 "t_fire": t_f,

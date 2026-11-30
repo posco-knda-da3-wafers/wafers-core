@@ -28,7 +28,7 @@ ml/
 │   ├── predict.py           # 얇은 배치 추론·경보·SHAP CLI
 │   └── export_for_db.py     # 70~100% 테스트 구간 DB 적재용 CSV 4종 출력 CLI
 ├── tests/
-│   └── test_equivalence.py  # 기존 25번 최종 모델 결과와의 동등성 pytest 검증
+│   └── test_equivalence.py  # 외부 기준 산출물과의 동등성 및 안전장치 pytest 검증
 └── docs/                    # 검토 보고서, 아키텍처 다이어그램, DB 스키마 넘김 문서, EDA 노트북
 ```
 
@@ -45,14 +45,14 @@ ml/
 # 원천 interim parquet에서 전처리기 JSON + D0 18피처 + 18모델 일괄 학습
 python ml/scripts/train.py \
   --interim-dir ml/data/interim \
-  --out-dir outputs/all_tools/final_system/models \
+  --out-dir outputs/final_system/models \
   --evaluate
 
 # 사전 계산된 폴드 피처 캐시(ref_{0.400,0.475,0.550}.parquet) 재사용 시 (~45초)
 python ml/scripts/train.py \
-  --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache \
+  --fold-cache-dir outputs/fold_cache \
   --manifest-path ml/data/interim/manifest.json \
-  --out-dir outputs/all_tools/final_system/models \
+  --out-dir outputs/final_system/models \
   --evaluate
 ```
 
@@ -62,26 +62,26 @@ python ml/scripts/train.py \
 ```bash
 # 원천 4초 parquet + 폴드별 3개 전처리기 JSON 디렉터리
 python ml/scripts/predict.py \
-  --models-dir outputs/all_tools/final_system/models \
+  --models-dir outputs/final_system/models \
   --raw-tool-parquet ml/data/interim/01M02.parquet \
   --tool-id 01M02 \
   --faults-parquet ml/data/interim/faults.parquet \
-  --preprocessors-dir outputs/all_tools/final_system/models/preprocessors \
+  --preprocessors-dir outputs/final_system/models/preprocessors \
   --preset FA_1.5 \
   --out-dir outputs/inference_01M02
 
 # 사전 계산된 폴드별 3개 피처 parquet 디렉터리
 python ml/scripts/predict.py \
-  --models-dir outputs/all_tools/final_system/models \
-  --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache \
+  --models-dir outputs/final_system/models \
+  --fold-cache-dir outputs/fold_cache \
   --out-dir outputs/inference_all
 ```
 
 ### 3) 테스트 평가 (`evaluate.py`)
 ```bash
 python ml/scripts/evaluate.py \
-  --models-dir outputs/all_tools/final_system/models \
-  --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache \
+  --models-dir outputs/final_system/models \
+  --fold-cache-dir outputs/fold_cache \
   --manifest-path ml/data/interim/manifest.json \
   --with-ci
 ```
@@ -89,8 +89,8 @@ python ml/scripts/evaluate.py \
 ### 4) DB 적재용 70~100% 테스트 CSV 출력 (`export_for_db.py`)
 ```bash
 python ml/scripts/export_for_db.py \
-  --models-dir outputs/all_tools/final_system/models \
-  --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache \
+  --models-dir outputs/final_system/models \
+  --fold-cache-dir outputs/fold_cache \
   --manifest-path ml/data/interim/manifest.json \
   --out-dir outputs/db_export
 ```
@@ -110,7 +110,7 @@ from features import FeaturePreprocessor
 from model import D0EnsembleModel
 from streaming import StreamingWorker
 
-ens = D0EnsembleModel.load("outputs/all_tools/final_system/models")
+ens = D0EnsembleModel.load("outputs/final_system/models")
 preps = [
     FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold1_ref0.400.json"),
     FeaturePreprocessor.load_json("outputs/preprocessors/preprocessor_fold2_ref0.475.json"),
@@ -143,21 +143,21 @@ payload = worker.process_checkpoint(
 
 ## 동등성 검증 (`pytest`)
 
-저장소 루트(`outputs/`, `ml/data/interim/`) 또는 별도 참조 산출물 경로(환경변수 `WEHAS_REF_ROOT` 지정)를 사용해 기존 25번 최종 모델 결과와의 수치 일치를 검증합니다.
+저장소 루트(`outputs/`, `ml/data/interim/`) 또는 외부 기준 결과 디렉터리(환경변수 `ML_REFERENCE_DIR` 지정)를 사용해 저장 모델·피처·경보·SHAP의 수치 일치를 검증합니다.
 
 ```bash
-# 저장소 내부 산출물 기준 (산출물 미존재 시 참조 의존 테스트는 자동 skip)
+# 저장소 내부 산출물 기준 (산출물 미존재 시 외부 참조 의존 테스트는 자동 skip)
 pytest -v ml/tests/test_equivalence.py
 
-# 별도 참조 산출물 디렉터리 지정 시
-WEHAS_REF_ROOT=/path/to/reference_project pytest -v ml/tests/test_equivalence.py
+# 외부 기준 결과 디렉터리 지정 시
+ML_REFERENCE_DIR=/path/to/reference_artifacts pytest -v ml/tests/test_equivalence.py
 ```
 
 - 네이티브 18모델 로더 확률 일치 (`<= 1e-6`, XGBoost `iteration_range` 검증 포함)
-- `features.py` + `FeaturePreprocessor` JSON 직렬화 왕복 일치 (`< 1e-5`, 결측 마스크 100% 일치)
-- `alarm.py` 증분 `step()`(JSON 왕복) == 배치 `run_batch()` == 25번 사건 4분류(70.3% / 44.3% / 1.07)
+- `features.py` + `FeaturePreprocessor` 3폴드 JSON 직렬화 왕복 일치 (`< 1e-5`, 결측 마스크 100% 일치)
+- `alarm.py` 증분 `step()`(JSON 왕복) == 배치 `run_batch()` == 기준 사건 4분류(70.3% / 44.3% / 1.07)
 - `explain.py` 근사 TreeSHAP 카드 일치 (`sample_alert_cards.json` 기준)
-- `streaming.py` 10분 증분 워커 E2E 및 상태 복원 일치
+- `streaming.py` 10분 증분 워커 E2E, 멱등성/역순 방어, 24h 워밍업 차단, 전역 `alarm_id` 검증
 
 ---
 

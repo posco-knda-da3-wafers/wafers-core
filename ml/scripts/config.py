@@ -28,12 +28,12 @@ FAULTS_PATH = INTERIM_DIR / "faults.parquet"
 INTERIM_MANIFEST_PATH = INTERIM_DIR / "manifest.json"
 
 OUTPUTS_DIR = REPO_ROOT / "outputs"
-ALL_TOOLS_OUTPUT_DIR = OUTPUTS_DIR / "all_tools"
-FINAL_SYSTEM_DIR = ALL_TOOLS_OUTPUT_DIR / "final_system"
+FINAL_SYSTEM_DIR = OUTPUTS_DIR / "final_system"
 FINAL_MODELS_DIR = FINAL_SYSTEM_DIR / "models"
+FOLD_CACHE_DIR = OUTPUTS_DIR / "fold_cache"
 
 # ---------------------------------------------------------------------------
-# 2. 원천 컬럼 및 최종 D0 18피처 명세 (순서 고정 — 25번 manifest와 1:1 일치)
+# 2. 원천 컬럼 및 최종 D0 18피처 명세 (순서 고정 — manifest와 1:1 일치)
 # ---------------------------------------------------------------------------
 TIME_COLUMN = "time"
 TOOL_COLUMN = "Tool"
@@ -195,7 +195,7 @@ TRAIN_STRIDE_STEPS = 6
 RANDOM_SEED = 42
 EXCLUDED_TOOL = "03M02"
 
-# 확정 운영 임계값 (55~70% 보정 기준, 기본 FA 1.5) 및 6단계 운영점 프리셋
+# 확정 운영 임계값 (55~70% 보정 기준, 기본 FA 1.5) 및 운영점 스윕 프리셋
 DEFAULT_THR_P1 = 0.180233
 DEFAULT_THR_P2 = 0.273669
 DEFAULT_CAL_FA_P1 = 0.8

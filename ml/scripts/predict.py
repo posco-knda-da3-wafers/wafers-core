@@ -10,11 +10,11 @@ predict.py
 
 실행 예:
   # 1) 폴드별 3개 피처 parquet 디렉터리(ref_0.400/0.475/0.550.parquet) 추론
-  python ml/scripts/predict.py --models-dir outputs/all_tools/final_system/models ^
-      --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache --out-dir outputs/inference_run
+  python ml/scripts/predict.py --models-dir outputs/final_system/models ^
+      --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run
 
   # 2) 단일 장비 4초 원천 parquet + 폴드별 3개 전처리기 JSON 디렉터리 추론
-  python ml/scripts/predict.py --models-dir outputs/all_tools/final_system/models ^
+  python ml/scripts/predict.py --models-dir outputs/final_system/models ^
       --raw-tool-parquet ml/data/interim/01M02.parquet --tool-id 01M02 ^
       --faults-parquet ml/data/interim/faults.parquet ^
       --preprocessors-dir outputs/d0_retrained/preprocessors ^

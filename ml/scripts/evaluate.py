@@ -6,8 +6,8 @@ evaluate.py
 장비 클러스터 부트스트랩 95% CI 산출 모듈 겸 CLI.
 
 CLI 예시:
-  python ml/scripts/evaluate.py --models-dir outputs/all_tools/final_system/models ^
-      --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache ^
+  python ml/scripts/evaluate.py --models-dir outputs/final_system/models ^
+      --fold-cache-dir outputs/fold_cache ^
       --manifest-path ml/data/interim/manifest.json
 """
 from __future__ import annotations
@@ -98,7 +98,7 @@ def brier_metrics(y_true: np.ndarray, prob: np.ndarray) -> dict[str, float]:
 
 
 # ---------------------------------------------------------------------------
-# 2. matched onset 및 사건 4분류 통합 채점기 (20/25/26번과 100% 동일)
+# 2. matched onset 및 사건 4분류 통합 채점기
 # ---------------------------------------------------------------------------
 def compute_matched_onset_mask(
     frame: pd.DataFrame,

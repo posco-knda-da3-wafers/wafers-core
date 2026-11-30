@@ -8,7 +8,7 @@ alarm.py
   - AlarmState: DB `alarm_state` 테이블과 1:1 대응하는 JSON 직렬화 가능 상태 객체.
   - OperationalAlarmStateMachine.step(): 스트리밍 워커용 1스텝 증분 전이.
   - OperationalAlarmStateMachine.run_batch(): 배치 추론·평가용 고속 실행 (step과 100% 동일).
-  - OperationalFAEvaluator: 20/25/26번과 동일한 운영일치 FA/wk 보정기.
+  - OperationalFAEvaluator: 테스트 운영 규칙과 100% 일치하는 FA/wk 임계값 보정기.
   - check_pressure_high_r2_r4 / evaluate_pressure_high_rules_batch: 결정론적 R2/R4 운영 규칙.
 """
 from __future__ import annotations
@@ -360,7 +360,7 @@ class OperationalAlarmStateMachine:
         p2_scores: np.ndarray,
         is_fresh: np.ndarray | None = None,
     ) -> dict:
-        """통합 P1(6h) + P2(24h) + P1 승격 배치 상태머신 실행 (20/25/26번과 100% 동일)."""
+        """통합 P1(6h) + P2(24h) + P1 승격 배치 상태머신 실행 (증분 step과 100% 동일)."""
         fr = fresh_mask(frame) if is_fresh is None else np.asarray(is_fresh, dtype=bool)
         deb_p1 = debounce_alarms(
             frame,

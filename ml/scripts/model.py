@@ -7,8 +7,8 @@ model.py
 핵심 안전장치:
   - 불균형 처리 none (학습 및 조기종료 검증 모두 sample_weight=1 무가중 통일).
   - XGBoost 네이티브 로드 시 저장된 best_iteration 기준 iteration_range=(0, bi+1) 강제 적용
-    (누락 시 과적합 후속 트리까지 평가되어 25번 결과와 불일치 발생).
-  - 예측식: sigmoid(Σ a_f · logit(Σ b_k · p_{f,k})), 25번과 1e-6 이내 일치.
+    (누락 시 과적합 후속 트리까지 평가되어 기준 모델 결과와 불일치 발생).
+  - 예측식: sigmoid(Σ a_f · logit(Σ b_k · p_{f,k})), 기준 산출물과 1e-6 이내 일치.
 """
 from __future__ import annotations
 
@@ -271,7 +271,7 @@ def combine_fold_and_fam_logits(
     families: tuple[str, ...] = FAMILIES,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    25번 최종 모델과 동일한 예측식:
+    최종 앙상블 예측식:
       ens_logit = Σ a_f · logit(clip(Σ b_k · p_{f,k}, 1e-5, 1-1e-5))
       ens_prob  = sigmoid(ens_logit)
     """
