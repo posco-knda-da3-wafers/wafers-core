@@ -25,7 +25,8 @@ ml/
 │   ├── evaluate.py          # 사건 4분류, F1/F2/비용절감률, 장비 클러스터 95% CI (모듈 겸 CLI)
 │   ├── streaming.py         # 장비별 10분 체크포인트 증분 워커 API (DB 연동 대비)
 │   ├── train.py             # 얇은 학습·보정 CLI
-│   └── predict.py           # 얇은 배치 추론·경보·SHAP CLI
+│   ├── predict.py           # 얇은 배치 추론·경보·SHAP CLI
+│   └── export_for_db.py     # 70~100% 테스트 구간 DB 적재용 CSV 4종 출력 CLI
 ├── tests/
 │   └── test_equivalence.py  # 기존 25번 최종 모델 결과와의 동등성 pytest 검증
 └── docs/                    # 검토 보고서, 아키텍처 다이어그램, DB 스키마 넘김 문서, EDA 노트북
@@ -75,6 +76,16 @@ python ml/scripts/evaluate.py \
   --manifest-path ml/data/interim/manifest.json \
   --with-ci
 ```
+
+### 4) DB 적재용 70~100% 테스트 CSV 출력 (`export_for_db.py`)
+```bash
+python ml/scripts/export_for_db.py \
+  --models-dir outputs/all_tools/final_system/models \
+  --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache \
+  --manifest-path ml/data/interim/manifest.json \
+  --out-dir outputs/db_export
+```
+`predictions.csv`, `alarms.csv`(오경보 포함 전 발령 + `parent_alarm_id`), `alarm_causes.csv`(전 경보 × 18피처 TreeSHAP), `alarm_state_final.csv`(20대 최종 상태) 4종을 생성합니다.
 
 ---
 
