@@ -13,7 +13,7 @@ alarm.py
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -101,6 +101,7 @@ class AlarmEvent:
     p1_prob: float | None = None
     p2_prob: float | None = None
     threshold_used: float | None = None
+    parent_alarm_id: int | None = None
     row_idx: int = -1
 
     def to_dict(self) -> dict:
@@ -117,6 +118,7 @@ class AlarmEvent:
             "p1_prob": None if self.p1_prob is None else float(self.p1_prob),
             "p2_prob": None if self.p2_prob is None else float(self.p2_prob),
             "threshold_used": None if self.threshold_used is None else float(self.threshold_used),
+            "parent_alarm_id": self.parent_alarm_id,
         }
 
 
@@ -191,13 +193,19 @@ class OperationalAlarmStateMachine:
         p2_prob: float,
         is_fresh: bool,
         row_idx: int = -1,
-        next_dispatch_id: int = 0,
+        next_dispatch_id: int = 1,
     ) -> tuple[AlarmState, AlarmEvent | None]:
-        """단일 장비·단일 10분 체크포인트에 대한 증분 상태 전이 (run_batch와 100% 동일)."""
+        """
+        단일 장비·단일 10분 체크포인트에 대한 증분 상태 전이 (run_batch와 100% 동일).
+        동일 시각 재입력 또는 역순 시각(t <= last_checkpoint_ts)은 상태 되감기와 중복 발령을
+        막기 위해 상태를 변경하지 않고 그대로 반환한다(완전 멱등).
+        """
         t = float(checkpoint_time)
+        if state.last_checkpoint_ts is not None and t <= state.last_checkpoint_ts:
+            return replace(state), None
+
         contiguous = (
             state.last_checkpoint_ts is not None
-            and (t >= state.last_checkpoint_ts)
             and ((t - state.last_checkpoint_ts) <= self.max_step_gap_sec)
         )
 
@@ -218,7 +226,8 @@ class OperationalAlarmStateMachine:
         if deb_p1:
             if t >= p1_until:
                 if t < p2_until:
-                    p1_until = t + self.cooldown_sec
+                    parent_id = active_id
+                    p1_until = max(p1_until, t + self.cooldown_sec)
                     p2_until = max(p2_until, t + self.cooldown_sec)
                     active_id = int(next_dispatch_id)
                     event = AlarmEvent(
@@ -233,11 +242,12 @@ class OperationalAlarmStateMachine:
                         p1_prob=float(p1_prob),
                         p2_prob=float(p2_prob),
                         threshold_used=self.thr_p1,
+                        parent_alarm_id=parent_id,
                         row_idx=int(row_idx),
                     )
                 else:
-                    p1_until = t + self.cooldown_sec
-                    p2_until = t + self.cooldown_sec
+                    p1_until = max(p1_until, t + self.cooldown_sec)
+                    p2_until = max(p2_until, t + self.cooldown_sec)
                     active_id = int(next_dispatch_id)
                     event = AlarmEvent(
                         dispatch_id=active_id,
@@ -251,11 +261,12 @@ class OperationalAlarmStateMachine:
                         p1_prob=float(p1_prob),
                         p2_prob=float(p2_prob),
                         threshold_used=self.thr_p1,
+                        parent_alarm_id=None,
                         row_idx=int(row_idx),
                     )
         elif deb_p2:
             if t >= p2_until:
-                p2_until = t + self.cooldown_sec
+                p2_until = max(p2_until, t + self.cooldown_sec)
                 active_id = int(next_dispatch_id)
                 event = AlarmEvent(
                     dispatch_id=active_id,
@@ -269,6 +280,7 @@ class OperationalAlarmStateMachine:
                     p1_prob=float(p1_prob),
                     p2_prob=float(p2_prob),
                     threshold_used=self.thr_p2,
+                    parent_alarm_id=None,
                     row_idx=int(row_idx),
                 )
 
