@@ -143,10 +143,14 @@ payload = worker.process_checkpoint(
 
 ## 동등성 검증 (`pytest`)
 
-참조 산출물 경로(기본 `C:\wehas project`, 환경변수 `WEHAS_REF_ROOT`로 변경 가능)를 사용해 기존 25번 최종 모델 결과와의 수치 일치를 검증합니다.
+저장소 루트(`outputs/`, `ml/data/interim/`) 또는 별도 참조 산출물 경로(환경변수 `WEHAS_REF_ROOT` 지정)를 사용해 기존 25번 최종 모델 결과와의 수치 일치를 검증합니다.
 
 ```bash
+# 저장소 내부 산출물 기준 (산출물 미존재 시 참조 의존 테스트는 자동 skip)
 pytest -v ml/tests/test_equivalence.py
+
+# 별도 참조 산출물 디렉터리 지정 시
+WEHAS_REF_ROOT=/path/to/reference_project pytest -v ml/tests/test_equivalence.py
 ```
 
 - 네이티브 18모델 로더 확률 일치 (`<= 1e-6`, XGBoost `iteration_range` 검증 포함)

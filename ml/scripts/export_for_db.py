@@ -4,18 +4,18 @@ export_for_db.py
 저장된 최종 D0 18피처 앙상블 모델(18개 네이티브 파일)로 70~100% 테스트 구간을 추론해
 PostgreSQL/TimescaleDB(`db/sql/001_schema.sql`) 적재용 CSV 4종을 생성하는 스크립트.
 
-출력 파일 (`--out-dir`, 예: `"C:\\wehas project\\db\\export"`):
+출력 파일 (`--out-dir`, 예: `outputs/db_export`):
   1. predictions.csv       — 전 20대 70~100% 체크포인트 시계열 추론 + R2/R4 플래그
   2. alarms.csv            — 오경보 포함 전체 냉각손실 발령(431건) + parent_alarm_id + eval_match_status + SHAP 요약
   3. alarm_causes.csv      — 전 경보 × D0 18피처 근사 TreeSHAP (7,758행, 001_schema.sql 제약 100% 충족)
   4. alarm_state_final.csv — 테스트 종료 시점 20대별 최종 상태머신 스냅샷
 
 실행 예:
-  python ml/scripts/export_for_db.py ^
-      --models-dir "C:\\wehas project\\outputs\\all_tools\\final_system\\models" ^
-      --fold-cache-dir "C:\\wehas project\\outputs\\all_tools\\feature_reduction\\_fold_cache" ^
-      --manifest-path "C:\\wehas project\\data\\interim\\manifest.json" ^
-      --out-dir "C:\\wehas project\\db\\export"
+  python ml/scripts/export_for_db.py \
+      --models-dir outputs/all_tools/final_system/models \
+      --fold-cache-dir outputs/all_tools/feature_reduction/_fold_cache \
+      --manifest-path ml/data/interim/manifest.json \
+      --out-dir outputs/db_export
 """
 from __future__ import annotations
 
