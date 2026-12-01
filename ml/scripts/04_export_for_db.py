@@ -1,6 +1,6 @@
 """
-export_for_db.py
-================
+04_export_for_db.py
+===================
 저장된 최종 D0 18피처 앙상블 모델(18개 네이티브 파일)로 70~100% 테스트 구간을 추론해
 PostgreSQL/TimescaleDB(`db/sql/001_schema.sql`) 적재용 CSV 4종을 생성하는 스크립트.
 
@@ -11,7 +11,7 @@ PostgreSQL/TimescaleDB(`db/sql/001_schema.sql`) 적재용 CSV 4종을 생성하�
   4. alarm_state_final.csv — 테스트 종료 시점 20대별 최종 상태머신 스냅샷
 
 실행 예:
-  python ml/scripts/export_for_db.py \
+  python ml/scripts/04_export_for_db.py \
       --models-dir outputs/models \
       --fold-cache-dir outputs/fold_cache \
       --manifest-path ml/data/interim/manifest.json \

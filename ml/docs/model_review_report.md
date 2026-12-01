@@ -19,7 +19,7 @@
   - 전체 20대 (`all_20_tools`): 냉각손실 24h **관측가능 175건** + 관측불가 16건 = **전체 191건** (초발 관측 85 / 전체 93건); 6h 관측 154 + 불가 37 = 191건; 고압 6h 관측 49 + 불가 28 = 77건.
   - `03M02` 제외 19대 (`excl_03M02`): 냉각손실 24h **관측가능 124건** + 관측불가 15건 = **전체 139건** (초발 관측 72 / 전체 80건); 6h 관측 104 + 불가 35 = 139건; 고압 6h 관측 40 + 불가 26 = 66건.
 
-### 1-3. 엄격 누수 차단 4분할 프로토콜 (`ml/scripts/data.py` · `train.py`)
+### 1-3. 엄격 누수 차단 4분할 프로토콜 (`ml/scripts/data.py` · `01_train.py`)
 | 구간 | 비율 | 역할 | 누수 차단 장치 |
 |---|---|---|---|
 | **학습 기반** | `0 ~ 40%` | 피처 순위 선정(`GroupKFold`), Fold 1 학습 | 폴드별 전처리 재적합(`ref <= tr_end`), 정상기준 선택 시 미래 라벨 완전 제거(과거 복구 1h 제외만) |
@@ -167,9 +167,9 @@
 최종 `D0` 18피처 모델은 `ml/scripts/` 평면 모듈(D0 18피처 전용, 236피처·4초 HF·Stage 2·DL 코드 완전 제외)로 패키징 및 `pytest` 동등성 검증(9/9 통과)을 완료했다:
 - **P0 (완료)**:
   1. **폴드별 3전처리기 적합 상태 JSON 직렬화 (`ml/scripts/features.py`)**: 폴드별 `0.40 / 0.475 / 0.55` 기준 5개 물리센서 계층 강건 정규화(`(recipe, recipe_step) -> recipe -> tool`)를 `FeaturePreprocessor`로 JSON 저장·복원(단일 전처리기 3폴드 복제 fallback 금지, 폴드별 3개 전처리기 필수).
-  2. **독립 네이티브 모델 로더 & XGB `iteration_range` 강제 (`ml/scripts/model.py`, `ml/scripts/train.py`, `ml/scripts/predict.py`)**: 18개 네이티브 모델(`lgb.Booster`, `xgb.Booster`, `CatBoostClassifier`) 로드 시 XGBoost `iteration_range=(0, best_iteration+1)` 및 3폴드 입력을 강제(기준 산출물 출력과 개별 `<= 2.98e-08`, 앙상블 `<= 1.54e-08` 일치; `train.py` 전체 재학습도 100% 재현).
+  2. **독립 네이티브 모델 로더 & XGB `iteration_range` 강제 (`ml/scripts/model.py`, `ml/scripts/01_train.py`, `ml/scripts/03_predict.py`)**: 18개 네이티브 모델(`lgb.Booster`, `xgb.Booster`, `CatBoostClassifier`) 로드 시 XGBoost `iteration_range=(0, best_iteration+1)` 및 3폴드 입력을 강제(기준 산출물 출력과 개별 `<= 2.98e-08`, 앙상블 `<= 1.54e-08` 일치; `01_train.py` 전체 재학습도 100% 재현).
   3. **10분 스트리밍 증분 워커 (`ml/scripts/streaming.py`)**: 최소 13개 원천 컬럼 + `fault_events` 기반 3폴드 D0 18피처 증분 계산, 진입부 `t <= last_checkpoint_ts` 중복/역순 `skip`(완전 멱등), 재시작 시 24h 센서 이력(`warmup_raw_df`) 복원 전 발령 자동 차단, DB `001_schema.sql` `bigint` 호환 전역 고유 `alarm_id`(외부 시퀀스 주입 지원) 및 `parent_alarm_id` 연계.
 - **P1 (완료)**:
   4. **네이티브 모델 기반 온디맨드 근사 TreeSHAP (`ml/scripts/explain.py`)**: `EnsembleTreeSHAPExplainer`가 3폴드 네이티브 모델에서 직접 TreeSHAP 및 6개 설비 부위·`alarm_causes` 레코드 산출(`sample_alert_cards.json` 5건 전수 일치).
-  5. **운영 상태머신·평가·DB 백필 익스포터 (`ml/scripts/alarm.py`, `ml/scripts/evaluate.py`, `ml/scripts/export_for_db.py`)**: `AlarmState` JSON 직렬화 및 상태시각 되감기 금지, 20대/19대 사건 4분류·장비클러스터 95% CI, 70~100% 테스트 구간 DB 적재용 CSV 4종(`predictions.csv`, `alarms.csv`, `alarm_causes.csv`, `alarm_state_final.csv`) 출력.
+  5. **운영 상태머신·평가·DB 백필 익스포터 (`ml/scripts/alarm.py`, `ml/scripts/evaluate.py`, `ml/scripts/02_evaluate.py`, `ml/scripts/04_export_for_db.py`)**: `AlarmState` JSON 직렬화 및 상태시각 되감기 금지, 20대/19대 사건 4분류·장비클러스터 95% CI, 70~100% 테스트 구간 DB 적재용 CSV 4종(`predictions.csv`, `alarms.csv`, `alarm_causes.csv`, `alarm_state_final.csv`) 출력.
 - **P2 (운영 단계 잔여 과제)**: 주간 `FA/wk` 드리프트·피처 결측률 모니터링 및 `maintenance_feedback` 기반 재학습 라벨 환류 체계 구축.

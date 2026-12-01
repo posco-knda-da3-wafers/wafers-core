@@ -1,7 +1,7 @@
 # 모델 → DB 핸드오프 명세서 (최종 `D0` 18피처+무가중 기준)
 
 > **기준 모델**: `Final_D0_unweighted` (`D0` 18피처, 불균형처리 `none`, 4초 HF 제외)
-> **구현 패키지**: `ml/scripts/` (`config`, `data`, `features`, `model`, `alarm`, `explain`, `evaluate`, `streaming`, `train`, `predict`, `export_for_db`)
+> **구현 패키지**: `ml/scripts/` (라이브러리: `config`, `data`, `features`, `model`, `alarm`, `explain`, `evaluate`, `streaming` · 실행 스크립트: `01_train.py`, `02_evaluate.py`, `03_predict.py`, `04_export_for_db.py`)
 > **DB 기준 스키마**: `db/sql/001_schema.sql` (PostgreSQL + TimescaleDB)
 > **산출물 경로**: `outputs/final_system/` (모델·평가 기준 산출물), `outputs/db_export/` (DB 적재용 CSV 4종)
 
@@ -361,11 +361,11 @@
 | 우선순위 | 항목 | 상태 | 구현 모듈 및 검증 내용 |
 |---|---|---|---|
 | **P0** | **폴드별 3전처리기 적합 상태 JSON 직렬화** | **구현 완료** | `ml/scripts/features.py` (`FeaturePreprocessor.save_json/load_json`). 폴드별 `0.40/0.475/0.55` 3개 전처리기 강제(단일 복제 fallback 제거), `pytest` 3폴드 JSON 왕복 일치(`<1e-5`) 검증. |
-| **P0** | **독립 네이티브 모델 로더 & XGB `iteration_range`** | **구현 완료** | `ml/scripts/model.py` (`D0EnsembleModel.load`), `train.py`, `predict.py`. 18개 네이티브 모델 로드 시 XGB `iteration_range=(0, bi+1)` 및 3폴드 입력 강제, 기준 산출물 대비 `<= 2.98e-08` 일치. |
+| **P0** | **독립 네이티브 모델 로더 & XGB `iteration_range`** | **구현 완료** | `ml/scripts/model.py` (`D0EnsembleModel.load`), `01_train.py`, `03_predict.py`. 18개 네이티브 모델 로드 시 XGB `iteration_range=(0, bi+1)` 및 3폴드 입력 강제, 기준 산출물 대비 `<= 2.98e-08` 일치. |
 | **P0** | **실시간 10분 스트리밍 워커 (`ToolStreamState`)** | **구현 완료** | `ml/scripts/streaming.py` (`StreamingWorker`). 3폴드 D0 18피처 증분 계산, `t<=last_checkpoint_ts` 멱등 `skip`, 재시작 24h 워밍업 미충족 시 발령 차단(`require_warmup`/`warmup_window_start_ts`), 전역 `bigint` `alarm_id` 시퀀스 주입 지원. |
 | **P1** | **프로덕션 근사 앙상블 TreeSHAP 서비스** | **구현 완료** | `ml/scripts/explain.py` (`EnsembleTreeSHAPExplainer`, `to_alarm_causes_records`). 3폴드 네이티브 모델 직접 계산, `sample_alert_cards.json` 5건 전수 일치. |
-| **P1** | **운영 상태머신 · R2/R4 · 테스트 DB 백필 익스포터** | **구현 완료** | `ml/scripts/alarm.py` (`AlarmState` JSON 직렬화·되감기 금지·`parent_alarm_id`), `ml/scripts/export_for_db.py` — 70~100% 테스트 구간 CSV 4종(`predictions.csv` 377,421행, `alarms.csv` 431행, `alarm_causes.csv` 7,758행, `alarm_state_final.csv` 20행) 출력 및 `001_schema.sql` CHECK 전수 통과. |
-| **P2** | **운영 DB 적재 파이프라인 · 드리프트 감시** | **운영 잔여** | 실제 DB 서버에 `export_for_db.py` 출력 적재 및 실시간 스트리밍 DB 어댑터(`SELECT ... FOR UPDATE`, `nextval('alarms_alarm_id_seq')`) 연결, 주간 FA/wk·피처 결측률 모니터링, `maintenance_feedback` 재학습 환류. |
+| **P1** | **운영 상태머신 · R2/R4 · 테스트 DB 백필 익스포터** | **구현 완료** | `ml/scripts/alarm.py` (`AlarmState` JSON 직렬화·되감기 금지·`parent_alarm_id`), `ml/scripts/04_export_for_db.py` — 70~100% 테스트 구간 CSV 4종(`predictions.csv` 377,421행, `alarms.csv` 431행, `alarm_causes.csv` 7,758행, `alarm_state_final.csv` 20행) 출력 및 `001_schema.sql` CHECK 전수 통과. |
+| **P2** | **운영 DB 적재 파이프라인 · 드리프트 감시** | **운영 잔여** | 실제 DB 서버에 `04_export_for_db.py` 출력 적재 및 실시간 스트리밍 DB 어댑터(`SELECT ... FOR UPDATE`, `nextval('alarms_alarm_id_seq')`) 연결, 주간 FA/wk·피처 결측률 모니터링, `maintenance_feedback` 재학습 환류. |
 
 ---
 
@@ -374,8 +374,8 @@
 ### 5-1. 확정 완료 항목
 1. **RDBMS / 시계열 엔진**: **PostgreSQL + TimescaleDB** 확정 (`predictions` 7일 단위 hypertable, `JSONB`, 행 잠금 지원).
 2. **시각 컬럼 규약**: 익명 정수 초(`checkpoint_sec` / `fired_sec BIGINT >= 0`)와 합성 표시 시각 `phm_ts(sec) = TIMESTAMPTZ '2000-01-01 00:00:00+00' + sec * INTERVAL '1 second'` 병행 저장 및 `CHECK` 강제 확정.
-3. **경보 ID 규약**: `alarms.alarm_id` (`BIGSERIAL`), `parent_alarm_id` (`BIGINT`), `alarm_state.active_alarm_id` (`BIGINT`), `alarm_causes.alarm_id` (`BIGINT`) — 전역 양의 정수 시퀀스로 통일(`streaming.py`의 `alarm_id_generator` 및 `export_for_db.py` 1-based 전역 ID 정합).
-4. **백필(70~100%) Export 및 `alarm_causes` 저장 범위**: `ml/scripts/export_for_db.py`로 오경보 포함 전 431건 발령과 전 경보 18피처 TreeSHAP(7,758행, `direction`/`rank_in_group`/`abs_share_pct` CHECK 충족), `alarm_state_final.csv`(20대) 생성 완료.
+3. **경보 ID 규약**: `alarms.alarm_id` (`BIGSERIAL`), `parent_alarm_id` (`BIGINT`), `alarm_state.active_alarm_id` (`BIGINT`), `alarm_causes.alarm_id` (`BIGINT`) — 전역 양의 정수 시퀀스로 통일(`streaming.py`의 `alarm_id_generator` 및 `04_export_for_db.py` 1-based 전역 ID 정합).
+4. **백필(70~100%) Export 및 `alarm_causes` 저장 범위**: `ml/scripts/04_export_for_db.py`로 오경보 포함 전 431건 발령과 전 경보 18피처 TreeSHAP(7,758행, `direction`/`rank_in_group`/`abs_share_pct` CHECK 충족), `alarm_state_final.csv`(20대) 생성 완료.
 
 ### 5-2. 운영 단계 정책 확인 남음
 1. **실시간 스트리밍 전환 범위**: 대시보드 백필 데모 이후 10분 주기 준실시간 워커(`streaming.py`)를 DB 트랜잭션·메시지 큐와 어떤 주기로 연동할지.
