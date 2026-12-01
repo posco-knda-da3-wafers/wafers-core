@@ -1,15 +1,15 @@
 """
-train.py
-========
+01_train.py
+===========
 최종 D0(18피처 + 무가중) 3-GBDT×3폴드 앙상블 학습·임계값 보정·저장 CLI.
 얇은 오케스트레이터로서 data / features / model / alarm / evaluate 모듈만 호출한다.
 
 실행 예:
   # 1) interim 원천 데이터에서 D0 18피처만 직접 산출 + 전처리기 JSON + 18모델 학습
-  python ml/scripts/train.py --interim-dir ml/data/interim --out-dir outputs/models
+  python ml/scripts/01_train.py --interim-dir ml/data/interim --out-dir outputs/models
 
   # 2) 이미 생성된 폴드 피처 캐시(ref_{0.400,0.475,0.550}.parquet) 재사용 학습 (~45초)
-  python ml/scripts/train.py --fold-cache-dir outputs/fold_cache ^
+  python ml/scripts/01_train.py --fold-cache-dir outputs/fold_cache ^
       --manifest-path ml/data/interim/manifest.json --out-dir outputs/models --evaluate
 """
 from __future__ import annotations

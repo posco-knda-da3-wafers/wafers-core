@@ -1,6 +1,6 @@
 """
-predict.py
-==========
+03_predict.py
+=============
 저장된 D0 18피처 앙상블 모델(18개 네이티브 파일)로 배치 추론·경보 발령·근사 TreeSHAP 원인진단을
 수행하고 `predictions` / `alarms` / `alarm_causes` 산출물을 저장하는 얇은 CLI.
 
@@ -10,11 +10,11 @@ predict.py
 
 실행 예:
   # 1) 폴드별 3개 피처 parquet 디렉터리(ref_0.400/0.475/0.550.parquet) 추론
-  python ml/scripts/predict.py --models-dir outputs/models ^
+  python ml/scripts/03_predict.py --models-dir outputs/models ^
       --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run
 
   # 2) 단일 장비 4초 원천 parquet + 폴드별 3개 전처리기 JSON 디렉터리 추론
-  python ml/scripts/predict.py --models-dir outputs/models ^
+  python ml/scripts/03_predict.py --models-dir outputs/models ^
       --raw-tool-parquet ml/data/interim/01M02.parquet --tool-id 01M02 ^
       --faults-parquet ml/data/interim/faults.parquet ^
       --preprocessors-dir outputs/models/preprocessors ^
