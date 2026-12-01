@@ -35,3 +35,44 @@ class ReadingOut(BaseModel):
     temperature: float
     pressure: float
     rf_power: float
+
+
+class LogOut(BaseModel):
+    """logs 테이블 1행 응답"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ts: int
+    tool_id: str
+    stage: int | None
+    lot: int | None
+    runnum: int | None
+    recipe: int | None
+    recipe_step: float | None
+    iongaugepressure: float | None
+    etchbeamvoltage: float | None
+    etchbeamcurrent: float | None
+    etchsuppressorvoltage: float | None
+    etchsuppressorcurrent: float | None
+    flowcoolflowrate: float | None
+    flowcoolpressure: float | None
+    etchgaschannel1readback: float | None
+    etchpbngasreadback: float | None
+    fixturetiltangle: float | None
+    rotationspeed: float | None
+    actualrotationangle: float | None
+    fixtureshutterposition: float | None
+    etchsourceusage: float | None
+    etchauxsourcetimer: float | None
+    etchaux2sourcetimer: float | None
+    actualstepduration: float | None
+
+
+class LogSummary(BaseModel):
+    """GET /logs/summary 응답"""
+
+    row_count: int
+    tools: list[str]
+    ts_min: int | None
+    ts_max: int | None
