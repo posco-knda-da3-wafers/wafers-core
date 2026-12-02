@@ -6,9 +6,13 @@
 정밀도·재현율·F2·FA/wk·PR-AUC·Brier 및 장비 클러스터 부트스트랩 95% CI를 산출한다.
 
 실행 예:
+  # 1) 폴드 캐시(outputs/fold_cache)가 있으면 즉시 평가, 없으면 ml/data/interim에서 자동 산출·캐시
+  python ml/scripts/02_evaluate.py --with-ci
+
+  # 2) 경로를 직접 지정할 때
   python ml/scripts/02_evaluate.py --models-dir outputs/models ^
       --fold-cache-dir outputs/fold_cache ^
-      --manifest-path ml/data/interim/manifest.json --with-ci
+      --interim-dir ml/data/interim --with-ci
 """
 from __future__ import annotations
 
@@ -23,20 +27,32 @@ from alarm import OperationalAlarmStateMachine
 from config import (
     EXCLUDED_TOOL,
     FINAL_MODELS_DIR,
+    FOLD_CACHE_DIR,
+    INTERIM_DIR,
     INTERIM_MANIFEST_PATH,
+    LF_FOLDS,
     OPERATING_POINT_PRESETS,
     TEST_START_FRAC,
 )
 from data import load_tool_time_bounds, slice_and_truncate_labels
 from evaluate import evaluate_active_interval_track, tool_cluster_bootstrap_ci
+from features import load_or_build_fold_frames
 from model import D0EnsembleModel
 
 
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="최종 모델 테스트 평가 CLI (02_evaluate.py)")
     ap.add_argument("--models-dir", type=Path, default=FINAL_MODELS_DIR)
-    ap.add_argument("--fold-cache-dir", type=Path, required=True, help="ref_{0.400,0.475,0.550}.parquet 위치")
-    ap.add_argument("--manifest-path", type=Path, default=INTERIM_MANIFEST_PATH)
+    ap.add_argument(
+        "--fold-cache-dir",
+        type=Path,
+        default=FOLD_CACHE_DIR,
+        help="ref_{0.400,0.475,0.550}.parquet 위치 (없으면 --interim-dir에서 자동 산출 후 저장)",
+    )
+    ap.add_argument("--interim-dir", type=Path, default=INTERIM_DIR, help="폴드 캐시 부재 시 사용할 interim parquet 위치")
+    ap.add_argument("--preprocessors-dir", type=Path, default=None, help="전처리기 JSON 위치 (미지정 시 <models-dir>/preprocessors)")
+    ap.add_argument("--no-save-fold-cache", action="store_true", help="interim 자동 산출 시 폴드 캐시 저장 생략")
+    ap.add_argument("--manifest-path", type=Path, default=None)
     ap.add_argument("--preset", type=str, default=None, choices=sorted(OPERATING_POINT_PRESETS.keys()))
     ap.add_argument("--thr-p1", type=float, default=None)
     ap.add_argument("--thr-p2", type=float, default=None)
@@ -58,17 +74,30 @@ def main() -> None:
     if args.thr_p2 is not None:
         thr_p2 = args.thr_p2
 
-    bounds = load_tool_time_bounds(args.manifest_path)
+    manifest_p = args.manifest_path or (
+        args.interim_dir / "manifest.json"
+        if (args.interim_dir / "manifest.json").exists()
+        else INTERIM_MANIFEST_PATH
+    )
+    bounds = load_tool_time_bounds(manifest_p)
+    fold_frames = load_or_build_fold_frames(
+        fold_cache_dir=args.fold_cache_dir,
+        interim_dir=args.interim_dir,
+        models_dir=args.models_dir,
+        preprocessors_dir=args.preprocessors_dir,
+        save_cache=not args.no_save_fold_cache,
+        include_labels=True,
+    )
     te_dfs = [
         slice_and_truncate_labels(
-            pd.read_parquet(args.fold_cache_dir / f"ref_{ref:.3f}.parquet"),
+            fold_frames[rf],
             bounds,
             TEST_START_FRAC,
             None,
             purge_hours=0.0,
             truncate_at_end=False,
         )
-        for ref in (0.40, 0.475, 0.55)
+        for _, rf, _ in LF_FOLDS
     ]
     base_df = te_dfs[-1]
     preds = ens.predict_proba(te_dfs)

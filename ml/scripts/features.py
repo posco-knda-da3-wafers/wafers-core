@@ -15,6 +15,8 @@ P0 핵심 구현:
 from __future__ import annotations
 
 import json
+import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,12 +26,16 @@ import pandas as pd
 from config import (
     COUNTER_RESET_DROP_THRESHOLD,
     D0_FEATURES,
+    D0_REQUIRED_RAW_COLUMNS,
     D0_SENSOR_CHANNELS,
     D0_USAGE_COUNTER_COLUMNS,
     FAULT_TYPES,
     FEATURE_HISTORY_DAYS,
+    FOLD_CACHE_DIR,
     GAP_EVENT_MINUTES,
+    INTERIM_DIR,
     IQR_TO_STD,
+    LF_FOLDS,
     MAD_TO_STD,
     MIN_REGIME_ROWS,
     MIN_ROWS_IN_WINDOW,
@@ -41,7 +47,15 @@ from config import (
     TIME_COLUMN,
     WINDOW_ROWS,
 )
-from data import build_checkpoint_times, build_labels, hours_since_previous_event
+from data import (
+    build_checkpoint_times,
+    build_labels,
+    hours_since_previous_event,
+    list_tool_ids,
+    load_fault_events,
+    load_faults,
+    load_tool,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -601,3 +615,102 @@ def compute_d0_features_for_tool(
         labels_df = build_labels(cp_times, events_df)
         out_df = pd.concat([out_df, labels_df], axis=1)
     return out_df
+
+
+# ---------------------------------------------------------------------------
+# 4. 폴드 피처 캐시 저장 및 interim 자동 산출 fallback
+# ---------------------------------------------------------------------------
+def save_fold_cache(fold_frames: dict[float, pd.DataFrame], cache_dir: Path) -> list[Path]:
+    """폴드별 피처 DataFrame을 ref_{0.400,0.475,0.550}.parquet로 저장한다."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    for _, rf, _ in LF_FOLDS:
+        out_path = cache_dir / f"ref_{rf:.3f}.parquet"
+        fold_frames[rf].to_parquet(out_path, index=False)
+        saved.append(out_path)
+    return saved
+
+
+def resolve_preprocessors_dir(models_dir: Path, preprocessors_dir: Path | None = None) -> Path:
+    """전처리기 JSON 디렉터리 탐색: 명시 인자 > 환경변수 > <models-dir>/preprocessors."""
+    if preprocessors_dir is not None:
+        return preprocessors_dir
+    env_dir = os.environ.get("WAFERS_PREPROCESSORS_DIR")
+    if env_dir:
+        return Path(env_dir)
+    return models_dir / "preprocessors"
+
+
+def load_or_build_fold_frames(
+    fold_cache_dir: Path | None,
+    interim_dir: Path | None,
+    models_dir: Path,
+    preprocessors_dir: Path | None = None,
+    save_cache: bool = True,
+    include_labels: bool = True,
+) -> dict[float, pd.DataFrame]:
+    """
+    폴드 피처 캐시(ref_{0.400,0.475,0.550}.parquet)를 로드한다.
+    캐시 파일이 없으면 interim 원천 parquet과 저장된 폴드별 전처리기 JSON으로
+    18피처를 직접 산출하고(선택적으로 fold_cache_dir에 자동 저장) 반환한다.
+    """
+    cache_dir = fold_cache_dir if fold_cache_dir is not None else FOLD_CACHE_DIR
+    ref_fracs = [rf for _, rf, _ in LF_FOLDS]
+    cache_paths = {rf: cache_dir / f"ref_{rf:.3f}.parquet" for rf in ref_fracs}
+
+    if all(p.exists() for p in cache_paths.values()):
+        return {rf: pd.read_parquet(cache_paths[rf]) for rf in ref_fracs}
+
+    missing_cache = [str(p) for p in cache_paths.values() if not p.exists()]
+    src_interim = interim_dir if interim_dir is not None else INTERIM_DIR
+    faults_path = src_interim / "faults.parquet"
+    tool_ids = list_tool_ids(src_interim)
+    if not faults_path.exists() or not tool_ids:
+        raise FileNotFoundError(
+            "폴드 피처 캐시(ref_*.parquet)를 찾을 수 없고, 대체할 interim 데이터도 없습니다.\n"
+            f"  - 누락된 캐시: {', '.join(missing_cache)}\n"
+            f"  - 확인한 interim 경로: {src_interim}\n"
+            "해결 방법:\n"
+            "  1) 팀 공유 드라이브의 interim_raw.zip을 ml/data/interim/ 에 압축 해제 후 다시 실행하거나\n"
+            "  2) python ml/scripts/01_train.py --interim-dir ml/data/interim 로 폴드 캐시를 먼저 생성하세요."
+        )
+
+    prep_dir = resolve_preprocessors_dir(models_dir, preprocessors_dir)
+    preps: dict[float, FeaturePreprocessor] = {}
+    for f_i, rf in enumerate(ref_fracs, start=1):
+        p_json = prep_dir / f"preprocessor_fold{f_i}_ref{rf:.3f}.json"
+        if not p_json.exists():
+            raise FileNotFoundError(
+                f"폴드 전처리기 JSON이 없습니다: {p_json}\n"
+                "wafers_model_v1.zip을 outputs/models/ 에 압축 해제했는지 확인하세요."
+            )
+        preps[rf] = FeaturePreprocessor.load_json(p_json)
+
+    print(
+        f"[폴드 캐시 자동 생성] {cache_dir}에 ref_*.parquet가 없어 "
+        f"{src_interim} ({len(tool_ids)}대) + {prep_dir} 기준으로 18피처를 산출합니다...",
+        flush=True,
+    )
+    faults_df = load_faults(faults_path)
+    frames_by_ref: dict[float, list[pd.DataFrame]] = {rf: [] for rf in ref_fracs}
+    for tid in tool_ids:
+        t0 = time.time()
+        tool_df = load_tool(tid, columns=D0_REQUIRED_RAW_COLUMNS, interim_dir=src_interim)
+        etch_t = tool_df.loc[tool_df[SHUTTER_COLUMN] == 1, TIME_COLUMN].to_numpy(dtype=np.float64)
+        events_df = load_fault_events(tid, etching_times=etch_t, faults_df=faults_df)
+        for rf in ref_fracs:
+            feat_df = compute_d0_features_for_tool(
+                tid,
+                tool_df,
+                events_df,
+                preps[rf],
+                include_labels=include_labels,
+            )
+            frames_by_ref[rf].append(feat_df)
+        print(f"  [피처 산출] {tid} 완료 ({time.time() - t0:.1f}초)", flush=True)
+
+    fold_frames = {rf: pd.concat(frames_by_ref[rf], ignore_index=True) for rf in ref_fracs}
+    if save_cache:
+        saved = save_fold_cache(fold_frames, cache_dir)
+        print(f"[폴드 캐시 저장 완료] {cache_dir} ({len(saved)}개 파일)", flush=True)
+    return fold_frames

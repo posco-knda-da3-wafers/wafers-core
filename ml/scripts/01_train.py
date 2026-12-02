@@ -31,6 +31,7 @@ from config import (
     EXCLUDED_TOOL,
     FAMILIES,
     FINAL_MODELS_DIR,
+    FOLD_CACHE_DIR,
     FOLD_WEIGHTS,
     HOURS_COOL,
     INTERIM_DIR,
@@ -47,7 +48,7 @@ from data import (
     slice_and_truncate_labels,
 )
 from evaluate import evaluate_active_interval_track
-from features import FeaturePreprocessor, compute_d0_features_for_tool
+from features import FeaturePreprocessor, compute_d0_features_for_tool, save_fold_cache
 from model import (
     D0EnsembleModel,
     combine_fold_and_fam_logits,
@@ -199,6 +200,8 @@ def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="최종 D0(18피처+무가중) 18모델 학습 CLI")
     ap.add_argument("--interim-dir", type=Path, default=INTERIM_DIR)
     ap.add_argument("--fold-cache-dir", type=Path, default=None, help="기존 ref_{0.400,0.475,0.550}.parquet 캐시 재사용 시 지정")
+    ap.add_argument("--save-fold-cache-dir", type=Path, default=FOLD_CACHE_DIR, help="interim 산출 시 폴드 캐시 저장 경로 (기본: outputs/fold_cache)")
+    ap.add_argument("--no-save-fold-cache", action="store_true", help="interim 산출 시 폴드 캐시 parquet 저장 생략")
     ap.add_argument("--manifest-path", type=Path, default=None)
     ap.add_argument("--out-dir", type=Path, default=FINAL_MODELS_DIR)
     ap.add_argument("--cal-fa-p1", type=float, default=DEFAULT_CAL_FA_P1)
@@ -217,6 +220,9 @@ def main() -> None:
         fold_frames = _load_fold_frames_from_cache(args.fold_cache_dir)
     else:
         fold_frames = _build_fold_frames_from_interim(args.interim_dir, bounds, args.out_dir)
+        if not args.no_save_fold_cache:
+            saved = save_fold_cache(fold_frames, args.save_fold_cache_dir)
+            print(f"[폴드 캐시 저장 완료] {args.save_fold_cache_dir} ({len(saved)}개 파일)", flush=True)
 
     ens, splits = train_d0_ensemble(fold_frames, bounds, cal_fa_p1=args.cal_fa_p1, cal_fa_p2=args.cal_fa_p2)
     mpath = ens.save(args.out_dir)

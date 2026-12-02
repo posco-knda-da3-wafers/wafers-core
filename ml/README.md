@@ -4,10 +4,13 @@
 
 ## 설치 (3단계)
 
-1. **패키지 설치**: 저장소 루트에서 `pip install -r requirements.txt` (추가로 `lightgbm xgboost catboost pyarrow` 필요)
-2. **모델 압축해제**: 팀 구글 드라이브의 `wafers_model_v1.zip`을 저장소 루트 `outputs/models/`에 해제 (`outputs/`는 `.gitignore` 대상)
+1. **패키지 설치**: 저장소 루트에서 `pip install -r requirements.txt`
+2. **모델 및 원천 데이터 압축해제** (`outputs/`, `ml/data/`는 `.gitignore` 대상):
+   - 팀 공유 드라이브의 `wafers_model_v1.zip` → `outputs/models/`
+   - 팀 공유 드라이브의 `interim_raw.zip` → `ml/data/interim/` (학습·평가·DB CSV 재생성 시 필요)
    ```powershell
    Expand-Archive -Path wafers_model_v1.zip -DestinationPath outputs/models -Force
+   Expand-Archive -Path interim_raw.zip -DestinationPath ml/data/interim -Force
    ```
 3. **환경변수 (선택)**: 기본 경로(`outputs/models`, `outputs/models/preprocessors`) 외 다른 폴더를 쓸 때만 지정합니다.
    ```powershell
@@ -21,10 +24,10 @@
 
 | 번호 | 스크립트 | 하는 일 | 입력 → 출력 |
 |---:|---|---|---|
-| 01 | `01_train.py` | 18모델 학습·임계값 보정 및 전처리기 저장 | `ml/data/interim/` (또는 폴드 캐시) → `outputs/models/` |
-| 02 | `02_evaluate.py` | 70~100% 테스트 성능·95% CI 평가 | `outputs/models/` + 폴드 캐시 → 콘솔 표 / 선택 JSON |
+| 01 | `01_train.py` | 18모델 학습·임계값 보정, 전처리기 및 폴드 캐시 저장 | `ml/data/interim/` (또는 폴드 캐시) → `outputs/models/`, `outputs/fold_cache/` |
+| 02 | `02_evaluate.py` | 70~100% 테스트 성능·95% CI 평가 | `outputs/models/` + `outputs/fold_cache/` (없으면 `ml/data/interim/`에서 자동 산출·캐시) → 콘솔 표 / 선택 JSON |
 | 03 | `03_predict.py` | 배치 추론·경보 발령·TreeSHAP 원인진단 | `outputs/models/` + 4초 원천(또는 캐시) → `predictions.parquet`, `alarms.csv`, `alarm_causes.json` |
-| 04 | `04_export_for_db.py` | 테스트 구간 DB 백필용 CSV 4종 생성 | `outputs/models/` + 폴드 캐시 → `outputs/db_export/*.csv` |
+| 04 | `04_export_for_db.py` | 테스트 구간 DB 백필용 CSV 4종 생성 | `outputs/models/` + `outputs/fold_cache/` (없으면 `ml/data/interim/`에서 자동 산출·캐시) → `outputs/db_export/*.csv` |
 
 ```bash
 # 빠른 실행 예시 (단일 장비 배치 추론)
