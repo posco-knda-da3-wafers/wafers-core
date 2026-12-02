@@ -1,18 +1,32 @@
 """
-02_evaluate.py
-==============
-저장된 최종 18피처 앙상블 모델의 70~100% 테스트 구간 성능 평가 CLI.
-사건 4분류(new_alarm / covered_by_active / late / missed + unobservable),
-정밀도·재현율·F2·FA/wk·PR-AUC·Brier 및 장비 클러스터 부트스트랩 95% CI를 산출한다.
+02_evaluate.py — 2단계: 테스트 구간(70~100%) 성능 평가
+======================================================
 
-실행 예:
-  # 1) 폴드 캐시(outputs/fold_cache)가 있으면 즉시 평가, 없으면 ml/data/interim에서 자동 산출·캐시
+[무슨 일을 하나요?]
+- 저장된 최종 모델(18피처, 18개 파일)을 불러와 테스트 구간(각 장비 후반 70~100%)의 성능을 검증합니다.
+- 전체 20대와 `03M02` 제외 19대 각각에 대해 재현율(사건 커버율), 정밀도(출동 적중률), F2,
+  실제 주간 헛경보(FA/wk), 미탐 건수(미발령 + 늦은 발령)를 콘솔 표로 출력합니다.
+- `--with-ci` 옵션을 붙이면 장비 클러스터 부트스트랩 95% 신뢰구간(B=2,000)도 함께 계산합니다.
+
+[실행 전 준비]
+- `outputs/models/`: 학습 완료 모델 18개 + `preprocessors/` JSON 3개 (`wafers_model_v1.zip` 해제 또는 `01_train.py` 실행)
+- `outputs/fold_cache/`의 `ref_{0.400,0.475,0.550}.parquet` (없으면 `ml/data/interim/`에서 자동 계산 후 캐시 저장)
+
+[실행 방법] (저장소 루트 `wafers-core/`에서 실행)
+  # 기본 실행 (95% 신뢰구간 포함)
   python ml/scripts/02_evaluate.py --with-ci
 
-  # 2) 경로를 직접 지정할 때
-  python ml/scripts/02_evaluate.py --models-dir outputs/models ^
-      --fold-cache-dir outputs/fold_cache ^
-      --interim-dir ml/data/interim --with-ci
+  # 평가 결과를 JSON 파일로도 저장하고 싶을 때
+  python ml/scripts/02_evaluate.py --with-ci --out-json outputs/eval_summary.json
+
+[어디에 무엇이 저장되나요?]
+  - 기본 실행 시 화면(콘솔)에 성능 요약표를 출력합니다.
+  - `outputs/fold_cache/`가 비어 있었다면 `ref_{0.400,0.475,0.550}.parquet` 3개가 자동 저장되어 다음 실행부터 빨라집니다.
+  - `--out-json 경로`를 지정한 경우에만 해당 위치에 상세 평가 JSON 파일이 저장됩니다.
+
+[다음 단계]
+- `python ml/scripts/03_predict.py --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run` 로
+  실제 예측·경보·원인진단 파일을 생성합니다. (전체 산출물 설명: `outputs/README.md`)
 """
 from __future__ import annotations
 

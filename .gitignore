@@ -253,5 +253,6 @@ ml/data/*
 !ml/data/.gitkeep
 outputs/*
 !outputs/.gitkeep
+!outputs/README.md
 
 # End of https://www.toptal.com/developers/gitignore/api/python,jupyternotebooks,visualstudiocode,git,windows

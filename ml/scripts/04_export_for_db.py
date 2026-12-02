@@ -1,21 +1,29 @@
 """
-04_export_for_db.py
-===================
-저장된 최종 D0 18피처 앙상블 모델(18개 네이티브 파일)로 70~100% 테스트 구간을 추론해
-PostgreSQL/TimescaleDB(`db/sql/001_schema.sql`) 적재용 CSV 4종을 생성하는 스크립트.
+04_export_for_db.py — 4단계: DB 적재용 테스트 구간 CSV 4종 생성
+===============================================================
 
-출력 파일 (`--out-dir`, 예: `outputs/db_export`):
-  1. predictions.csv       — 전 20대 70~100% 체크포인트 시계열 추론 + R2/R4 플래그
-  2. alarms.csv            — 오경보 포함 전체 냉각손실 발령(431건) + parent_alarm_id + eval_match_status + SHAP 요약
-  3. alarm_causes.csv      — 전 경보 × D0 18피처 근사 TreeSHAP (7,758행, 001_schema.sql 제약 100% 충족)
-  4. alarm_state_final.csv — 테스트 종료 시점 20대별 최종 상태머신 스냅샷
+[무슨 일을 하나요?]
+- 저장된 최종 모델(18피처, 18개 파일)로 20대 장비의 테스트 구간(70~100%)을 추론하고,
+  PostgreSQL DB(`db/sql/001_schema_plain.sql`)에 바로 적재할 수 있는 규격 CSV 4종을 만듭니다.
+- `03_predict.py`와 달리 DB 스키마 제약(전역 `alarm_id`, `parent_alarm_id`, 그룹별 SHAP 순위,
+  종료 시점 `alarm_state` 스냅샷)을 100% 맞춘 DB 백필 전용 출력을 생성합니다.
 
-실행 예:
-  python ml/scripts/04_export_for_db.py \
-      --models-dir outputs/models \
-      --fold-cache-dir outputs/fold_cache \
-      --manifest-path ml/data/interim/manifest.json \
-      --out-dir outputs/db_export
+[실행 전 준비]
+- `outputs/models/`: 모델 18개 + `preprocessors/` JSON 3개 (`wafers_model_v1.zip` 해제 또는 `01_train.py` 실행)
+- `outputs/fold_cache/`의 `ref_{0.400,0.475,0.550}.parquet` (없으면 `ml/data/interim/`에서 자동 계산 후 캐시 저장)
+
+[실행 방법] (저장소 루트 `wafers-core/`에서 실행)
+  python ml/scripts/04_export_for_db.py --out-dir outputs/db_export
+
+[어디에 무엇이 저장되나요?] (`--out-dir`, 기본 예시 `outputs/db_export/` 안에 CSV 4개 생성)
+  1) `predictions.csv`       — 20대 테스트 구간 10분 예측 시계열 (377,421행) → DB `predictions` 테이블용
+  2) `alarms.csv`            — 오경보 포함 전체 발령 경보 (431건) + 승격 부모 연결 → DB `alarms` 테이블용
+  3) `alarm_causes.csv`      — 전 경보 × 18피처 근사 TreeSHAP (7,758행) → DB `alarm_causes` 테이블용
+  4) `alarm_state_final.csv` — 테스트 종료 시점 20대별 쿨다운·카운터 스냅샷 (20행) → DB `alarm_state` 테이블용
+
+[다음 단계]
+- `db/README.md` 안내에 따라 `python -B db/load/backfill.py --source outputs/models --export-dir outputs/db_export --load`
+  명령으로 PostgreSQL에 적재합니다. (전체 산출물 설명: `outputs/README.md`)
 """
 from __future__ import annotations
 
