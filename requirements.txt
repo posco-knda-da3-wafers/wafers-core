@@ -13,6 +13,10 @@
 numpy==2.5.5
 pandas==3.1.1
 scikit-learn==1.9.1
+lightgbm==4.7.0
+xgboost==3.4.1
+catboost==1.2.10
+pyarrow==23.0.1
 
 # --- Visualization / Notebook (로컬 분석 전용, Docker 이미지에는 불포함) ---
 matplotlib==3.11.2
