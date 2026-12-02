@@ -1,12 +1,12 @@
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Query
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.database import engine, get_db
-from app.models import Base, SensorReading
-from app.schemas import ReadingCreate, ReadingOut
+from app.models import Base, Log, SensorReading
+from app.schemas import LogOut, LogSummary, ReadingCreate, ReadingOut
 
 
 @asynccontextmanager
@@ -52,4 +52,28 @@ def list_readings(
     stmt = select(SensorReading).order_by(SensorReading.ts.desc()).limit(n)
     if equipment_id is not None:
         stmt = stmt.where(SensorReading.equipment_id == equipment_id)
+    return db.scalars(stmt).all()
+
+
+@app.get("/logs/summary", response_model=LogSummary)
+def logs_summary(db: Session = Depends(get_db)):
+    count, ts_min, ts_max = db.execute(
+        select(func.count(Log.id), func.min(Log.ts), func.max(Log.ts))
+    ).one()
+    tools = db.scalars(select(Log.tool_id).distinct().order_by(Log.tool_id)).all()
+    return LogSummary(row_count=count, tools=list(tools), ts_min=ts_min, ts_max=ts_max)
+
+
+@app.get("/logs", response_model=list[LogOut])
+def list_logs(
+    tool: str | None = Query(None, description="설비 id (예: 01M01)"),
+    from_ts: int | None = Query(None, description="이 값 이상의 ts(정수 초)부터"),
+    limit: int = Query(100, ge=1, le=1000, description="가져올 건수"),
+    db: Session = Depends(get_db),
+):
+    stmt = select(Log).order_by(Log.ts, Log.id).limit(limit)
+    if tool is not None:
+        stmt = stmt.where(Log.tool_id == tool)
+    if from_ts is not None:
+        stmt = stmt.where(Log.ts >= from_ts)
     return db.scalars(stmt).all()
