@@ -20,19 +20,25 @@
 
 ## 실행 순서 (`ml/scripts/`)
 
-저장소 루트(`wafers-core/`)에서 번호 순서대로 실행합니다. 각 스크립트는 `--help`로 옵션을 확인할 수 있습니다.
+저장소 루트(`wafers-core/`)에서 번호 순서대로 실행합니다. 각 스크립트 상단 주석과 `--help`에서 자세한 입력·출력 설명을 확인할 수 있고, 생성되는 모든 폴더·파일·컬럼 설명은 **[outputs/README.md](../outputs/README.md)**에 정리돼 있습니다.
 
 | 번호 | 스크립트 | 하는 일 | 입력 → 출력 |
 |---:|---|---|---|
 | 01 | `01_train.py` | 18모델 학습·임계값 보정, 전처리기 및 폴드 캐시 저장 | `ml/data/interim/` (또는 폴드 캐시) → `outputs/models/`, `outputs/fold_cache/` |
 | 02 | `02_evaluate.py` | 70~100% 테스트 성능·95% CI 평가 | `outputs/models/` + `outputs/fold_cache/` (없으면 `ml/data/interim/`에서 자동 산출·캐시) → 콘솔 표 / 선택 JSON |
-| 03 | `03_predict.py` | 배치 추론·경보 발령·TreeSHAP 원인진단 | `outputs/models/` + 4초 원천(또는 캐시) → `predictions.parquet`, `alarms.csv`, `alarm_causes.json` |
+| 03 | `03_predict.py` | 배치 추론·경보 발령·TreeSHAP 원인진단 | `outputs/models/` + `outputs/fold_cache/` 또는 원천 1대 → `predictions.parquet`, `alarms.csv`, `alarm_causes.json` |
 | 04 | `04_export_for_db.py` | 테스트 구간 DB 백필용 CSV 4종 생성 | `outputs/models/` + `outputs/fold_cache/` (없으면 `ml/data/interim/`에서 자동 산출·캐시) → `outputs/db_export/*.csv` |
 
-```bash
-# 빠른 실행 예시 (단일 장비 배치 추론)
-python ml/scripts/03_predict.py --raw-tool-parquet ml/data/interim/01M02.parquet \
-  --tool-id 01M02 --faults-parquet ml/data/interim/faults.parquet --out-dir outputs/inference_01M02
+```powershell
+# 01~04 전체 순서 실행 (이미 wafers_model_v1.zip을 outputs/models/에 풀었으면 01은 생략 가능)
+python ml/scripts/01_train.py
+python ml/scripts/02_evaluate.py --with-ci
+python ml/scripts/03_predict.py --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run
+python ml/scripts/04_export_for_db.py --out-dir outputs/db_export
+
+# (대안) 캐시 없이 장비 1대만 빠르게 추론 테스트할 때
+python ml/scripts/03_predict.py --raw-tool-parquet ml/data/interim/01M02.parquet --tool-id 01M02 `
+  --faults-parquet ml/data/interim/faults.parquet --out-dir outputs/inference_01M02
 ```
 
 ## 모델 요약

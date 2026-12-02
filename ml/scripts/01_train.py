@@ -1,16 +1,36 @@
 """
-01_train.py
-===========
-최종 D0(18피처 + 무가중) 3-GBDT×3폴드 앙상블 학습·임계값 보정·저장 CLI.
-얇은 오케스트레이터로서 data / features / model / alarm / evaluate 모듈만 호출한다.
+01_train.py — 1단계: 모델 학습 · 임계값 보정 · 저장
+===================================================
 
-실행 예:
-  # 1) interim 원천 데이터에서 D0 18피처만 직접 산출 + 전처리기 JSON + 18모델 학습
-  python ml/scripts/01_train.py --interim-dir ml/data/interim --out-dir outputs/models
+[무슨 일을 하나요?]
+- 20대 장비의 4초 원천 센서 데이터에서 최종 18개 피처(고장 이력 8 + 10분 센서·PM 10)를 만들고,
+  LightGBM · XGBoost · CatBoost × 3폴드(6h 긴급 9개 + 24h 예방 9개 = 총 18개 모델)를 학습합니다.
+- 학습에 쓰지 않은 보정 구간(55~70%)에서 헛경보 목표(예방 주 1.5회)에 맞는 경보 임계값을 확정합니다.
+- 이미 팀 공유 드라이브의 `wafers_model_v1.zip`을 `outputs/models/`에 풀었다면 이 단계는 건너뛰고
+  `02_evaluate.py`부터 바로 실행해도 됩니다.
 
-  # 2) 이미 생성된 폴드 피처 캐시(ref_{0.400,0.475,0.550}.parquet) 재사용 학습 (~45초)
-  python ml/scripts/01_train.py --fold-cache-dir outputs/fold_cache ^
-      --manifest-path ml/data/interim/manifest.json --out-dir outputs/models --evaluate
+[실행 전 준비]
+- `ml/data/interim/` 폴더에 장비 parquet 20개 + `faults.parquet` + `manifest.json`
+  (팀 공유 드라이브의 `interim_raw.zip` 압축 해제)
+
+[실행 방법] (저장소 루트 `wafers-core/`에서 둘 중 하나 선택)
+  # 방법 1 (기본 · 처음 실행): 원천 parquet에서 피처 생성 + 18모델 학습 + 폴드 캐시 저장
+  python ml/scripts/01_train.py
+
+  # 방법 2 (빠른 재학습): 이미 만들어진 outputs/fold_cache/ 를 재사용해 모델만 재학습 + 테스트 요약 출력
+  python ml/scripts/01_train.py --fold-cache-dir outputs/fold_cache --evaluate
+
+[어디에 무엇이 저장되나요?]
+  1) `outputs/models/` (기본 `--out-dir`)
+     - `p1_6h_*.{txt,json,cbm}` (9개), `p2_24h_*.{txt,json,cbm}` (9개): 학습 완료 모델 18개
+     - `final_ensemble_manifest.json`: 가중치 · 임계값 · 피처 순서 · 트리 수 설정 파일
+     - `preprocessors/preprocessor_fold{1,2,3}_ref{0.400,0.475,0.550}.json`: 폴드별 정규화·PM 기준선
+  2) `outputs/fold_cache/` (기본 `--save-fold-cache-dir`, 생략하려면 `--no-save-fold-cache`)
+     - `ref_0.400.parquet`, `ref_0.475.parquet`, `ref_0.550.parquet`: 02·03·04에서 재사용할 18피처 캐시
+
+[다음 단계]
+- `python ml/scripts/02_evaluate.py --with-ci` 로 70~100% 테스트 성능을 확인합니다.
+- 전체 산출물 설명은 `outputs/README.md`를 참고하세요.
 """
 from __future__ import annotations
 
