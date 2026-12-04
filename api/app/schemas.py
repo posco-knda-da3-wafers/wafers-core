@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -98,3 +99,38 @@ class FleetSummary(BaseModel):
     counts: FleetCounts
     activeAlarms: int  # fired_sec <= as_of < active_until_sec
     alarmsLast24h: int  # as_of 직전 24시간 내 발령
+
+
+class ActiveAlarm(BaseModel):
+    """설비에 as_of 시점 활성인 대표 경보 1건 (P1 우선, 같은 등급이면 최신 발령)"""
+
+    alarm_id: int
+    alarm_tier: str  # P1_new / P2_new / P1_escalation
+    alarm_prob: float | None  # 발령 시점 확률
+    fired_ts: datetime
+    active_until: datetime
+
+
+class ToolState(BaseModel):
+    """설비 1대의 as_of 시점 상태"""
+
+    tool_id: str
+    as_of: datetime  # 기준 시각 (합성 UTC, 모든 설비 동일)
+    checkpoint_ts: datetime | None  # as_of 이하 최신 예측 시각. 예측이 없으면 null
+    status: Literal["normal", "watch", "priority", "hold"]
+    fault: Literal["cooling_loss", "pressure_high"] | None  # priority/watch 일 때만
+    p1_prob: float | None  # hold 면 null
+    p2_prob: float | None  # hold 면 null
+    score: float | None  # priority=p1_prob, normal/watch=p2_prob, hold=null
+    is_fresh: bool
+    window_age_minutes: float | None
+    r2_triggered: bool
+    r4_triggered: bool
+    alarms_24h: int  # as_of 직전 24시간 이 설비 경보 수
+    active_alarm: ActiveAlarm | None
+
+
+class ToolList(BaseModel):
+    """GET /api/tools 응답"""
+
+    tools: list[ToolState]
