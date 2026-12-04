@@ -168,3 +168,56 @@ class ToolPredictions(BaseModel):
     thr_p2: float  # models.thr_p2 (P2 24h 기준 점선)
     points: list[PredictionPoint]  # 시간순
     alarms: list[AlarmMarker]  # 발령 시각순
+
+
+class AlarmInfo(BaseModel):
+    """경보 1건 상세 (alarms 테이블)"""
+
+    alarm_id: int
+    tool_id: str
+    alarm_tier: str  # P1_new / P2_new / P1_escalation
+    alarm_prob: float | None  # 발령 당시 확률
+    threshold_used: float | None  # 당시 적용 기준 확률
+    fired_ts: datetime
+    history_abs_share_pct: float | None  # 고장 이력 피처 기여 비중(%)
+    sensor_abs_share_pct: float | None  # 센서 피처 기여 비중(%)
+    alarm_domain: str  # cooling_loss / pressure_high_rule
+    is_escalation: bool  # P2→P1 승격 여부
+    parent_alarm_id: int | None  # 승격 시 부모 경보 ID
+    active_until: datetime
+    shap_model_track: str | None  # P1_6h / P2_24h
+    base_logit: float | None
+
+
+class SubsystemShare(BaseModel):
+    """부위(subsystem, feature_group)별 원인 기여 집계. 2D 절개도 강조용"""
+
+    subsystem: str
+    group: Literal["history", "sensor"]  # alarm_causes.feature_group
+    risk_share_pct: float  # 위험을 올린(risk) 요인의 비중 합
+    top_action: str | None  # risk 요인 중 비중 1위의 권장 조치. risk 가 없으면 null
+    abs_share_pct: float  # 위험+안심 전체 비중 합
+
+
+class AlarmCause(BaseModel):
+    """피처별 원인 기여 1행 (alarm_causes)"""
+
+    feature_kr: str
+    feature_value: float | None
+    direction: Literal["risk", "protective"]
+    abs_share_pct: float
+    rank_in_group: int
+    feature_group: Literal["history", "sensor"]
+    feature_name: str
+    subsystem: str
+    shap_logit: float  # +위험, -안심
+    group_abs_share_pct: float
+    recommended_action: str
+
+
+class AlarmDetail(BaseModel):
+    """GET /api/alarms/{alarm_id} 응답"""
+
+    alarm: AlarmInfo
+    subsystems: list[SubsystemShare]  # risk_share_pct 내림차순
+    causes: list[AlarmCause]  # abs_share_pct 내림차순
