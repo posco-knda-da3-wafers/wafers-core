@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ReadingCreate(BaseModel):
@@ -235,6 +235,30 @@ class MaintenanceLog(BaseModel):
     content: str
     created_at: datetime | None
     updated_at: datetime | None
+
+
+class MaintenanceLogCreate(BaseModel):
+    """POST /api/maintenance-logs 요청 본문"""
+
+    tool_id: str
+    alarm_id: int | None = None  # 연결 경보. 자발 점검이면 생략/null
+    logged_at: datetime  # 실제 현장 작업 시각 (시간대 포함 ISO 문자열)
+    log_type: Literal["depart", "arrive", "inspect", "done", "other"]
+    content: str = Field(min_length=1)
+    author: str = Field(min_length=1)  # 대시보드 서버가 로그인 세션에서 주입
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "tool_id": "03M02",
+                "alarm_id": 156,
+                "logged_at": "2026-12-03T20:45:00+09:00",
+                "log_type": "other",
+                "content": "조치 후 냉각 유량 표시값을 다시 확인하고 점검 결과를 정리함.",
+                "author": "설비 책임자",
+            }
+        }
+    )
 
 
 class MaintenanceLogList(BaseModel):
