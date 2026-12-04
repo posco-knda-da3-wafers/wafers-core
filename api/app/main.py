@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import engine, get_db
 from app.models import Base, Log, SensorReading
-from app.routers import alarms, fleet, tools
+from app.routers import alarms, fleet, maintenance, tools
 from app.schemas import LogOut, LogSummary, ReadingCreate, ReadingOut
 
 
@@ -21,6 +21,7 @@ app = FastAPI(title="Wafers API", lifespan=lifespan)
 app.include_router(fleet.router)
 app.include_router(tools.router)
 app.include_router(alarms.router)
+app.include_router(maintenance.router)
 
 
 @app.get("/health")

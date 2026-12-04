@@ -221,3 +221,23 @@ class AlarmDetail(BaseModel):
     alarm: AlarmInfo
     subsystems: list[SubsystemShare]  # risk_share_pct 내림차순
     causes: list[AlarmCause]  # abs_share_pct 내림차순
+
+
+class MaintenanceLog(BaseModel):
+    """정비 기록 1건 (maintenance_records)"""
+
+    log_id: int  # maintenance_records.id
+    tool_id: str
+    alarm_id: int | None  # 연결 경보. 자발 점검이면 null
+    author: str
+    logged_at: datetime | None  # 실제 현장 작업 시각
+    log_type: str  # depart / arrive / inspect / done / other
+    content: str
+    created_at: datetime | None
+    updated_at: datetime | None
+
+
+class MaintenanceLogList(BaseModel):
+    """GET /api/maintenance-logs 응답. 기록이 없으면 logs=[]"""
+
+    logs: list[MaintenanceLog]  # logged_at 최신순
