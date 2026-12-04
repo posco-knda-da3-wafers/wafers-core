@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -76,3 +77,60 @@ class LogSummary(BaseModel):
     tools: list[str]
     ts_min: int | None
     ts_max: int | None
+
+
+class FleetCounts(BaseModel):
+    """상태별 모듈 수 (normal + watch + priority + hold = tool_count)"""
+
+    normal: int  # 정상 (초록)
+    watch: int  # 관찰 필요: 활성 P2 경보 또는 고압 R2/R4 (주황)
+    priority: int  # 우선 점검: 활성 P1 경보 (빨강)
+    hold: int  # 판단 보류: is_fresh=FALSE 또는 예측 없음 (회색)
+
+
+class FleetSummary(BaseModel):
+    """GET /api/fleet/summary 응답. 키 이름은 프론트 스펙 그대로 (activeAlarms, alarmsLast24h 는 camelCase)"""
+
+    replay_minutes: int | None  # 요청값 그대로, 생략 시 null
+    replay_max_minutes: int  # 재생바 끝값 = (MAX - MIN checkpoint_sec) / 60
+    tool_count: int
+    total: int  # tool_count 와 동일 (프론트 호환용)
+    monitored: int  # total - hold
+    counts: FleetCounts
+    activeAlarms: int  # fired_sec <= as_of < active_until_sec
+    alarmsLast24h: int  # as_of 직전 24시간 내 발령
+
+
+class ActiveAlarm(BaseModel):
+    """설비에 as_of 시점 활성인 대표 경보 1건 (P1 우선, 같은 등급이면 최신 발령)"""
+
+    alarm_id: int
+    alarm_tier: str  # P1_new / P2_new / P1_escalation
+    alarm_prob: float | None  # 발령 시점 확률
+    fired_ts: datetime
+    active_until: datetime
+
+
+class ToolState(BaseModel):
+    """설비 1대의 as_of 시점 상태"""
+
+    tool_id: str
+    as_of: datetime  # 기준 시각 (합성 UTC, 모든 설비 동일)
+    checkpoint_ts: datetime | None  # as_of 이하 최신 예측 시각. 예측이 없으면 null
+    status: Literal["normal", "watch", "priority", "hold"]
+    fault: Literal["cooling_loss", "pressure_high"] | None  # priority/watch 일 때만
+    p1_prob: float | None  # hold 면 null
+    p2_prob: float | None  # hold 면 null
+    score: float | None  # priority=p1_prob, normal/watch=p2_prob, hold=null
+    is_fresh: bool
+    window_age_minutes: float | None
+    r2_triggered: bool
+    r4_triggered: bool
+    alarms_24h: int  # as_of 직전 24시간 이 설비 경보 수
+    active_alarm: ActiveAlarm | None
+
+
+class ToolList(BaseModel):
+    """GET /api/tools 응답"""
+
+    tools: list[ToolState]
