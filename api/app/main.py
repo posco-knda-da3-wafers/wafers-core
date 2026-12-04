@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import engine, get_db
 from app.models import Base, Log, SensorReading
+from app.routers import fleet
 from app.schemas import LogOut, LogSummary, ReadingCreate, ReadingOut
 
 
@@ -17,6 +18,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Wafers API", lifespan=lifespan)
+app.include_router(fleet.router)
 
 
 @app.get("/health")
