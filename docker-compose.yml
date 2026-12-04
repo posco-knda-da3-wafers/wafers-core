@@ -43,6 +43,10 @@ services:
       - ./db/sql/alarm_causes.sql:/docker-entrypoint-initdb.d/004_alarm_causes.sql:ro
       # 설비별 경보 상태 테이블: tools(001), alarms(003) 이후(005)에 실행. 값은 SQL 안에 있음
       - ./db/sql/alarm_state.sql:/docker-entrypoint-initdb.d/005_alarm_state.sql:ro
+      # 모델 정보 테이블(기준 확률 thr_p1/thr_p2 등): 다른 테이블과 FK 없음. 마지막(006)에 실행
+      - ./db/sql/models.sql:/docker-entrypoint-initdb.d/006_models.sql:ro
+      # models.sql 이 \set 으로 읽을 학습 산출물 manifest (outputs/는 git 제외 → 로컬에 파일이 있어야 함)
+      - ./outputs/models/final_ensemble_manifest.json:/seed/final_ensemble_manifest.json:ro
     tmpfs:
       # 데이터를 메모리에 두어 컨테이너가 다시 뜰 때마다 빈 DB로 시작 → core.sql이 매번 실행됨
       - /var/lib/postgresql/data

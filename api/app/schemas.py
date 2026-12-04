@@ -134,3 +134,37 @@ class ToolList(BaseModel):
     """GET /api/tools 응답"""
 
     tools: list[ToolState]
+
+
+class PredictionPoint(BaseModel):
+    """그래프 점 1개. 프론트 스펙대로 짧은 키 사용"""
+
+    ts: datetime  # checkpoint_ts
+    p1: float | None  # p1_prob (is_fresh=false 면 null 가능)
+    p2: float | None  # p2_prob
+    fresh: bool  # is_fresh
+    r2: bool  # r2_triggered
+    r4: bool  # r4_triggered
+
+
+class AlarmMarker(BaseModel):
+    """그래프 구간 안에서 발령된 경보 마커"""
+
+    alarm_id: int
+    alarm_tier: str
+    fired_ts: datetime
+    active_until: datetime
+    alarm_prob: float | None
+
+
+class ToolPredictions(BaseModel):
+    """GET /api/tools/{tool_id}/predictions 응답"""
+
+    tool_id: str
+    as_of: datetime  # 그래프 오른쪽 끝 기준 시각
+    hours: int
+    step_minutes: int
+    thr_p1: float  # models.thr_p1 (P1 6h 기준 점선)
+    thr_p2: float  # models.thr_p2 (P2 24h 기준 점선)
+    points: list[PredictionPoint]  # 시간순
+    alarms: list[AlarmMarker]  # 발령 시각순
