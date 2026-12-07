@@ -6,6 +6,7 @@ from app.database import get_db
 from app.schemas import (
     MaintenanceLog,
     MaintenanceLogCreate,
+    MaintenanceLogDeleted,
     MaintenanceLogList,
     MaintenanceLogUpdate,
 )
@@ -39,6 +40,12 @@ SET logged_at = :logged_at, log_type = :log_type, content = :content, author = :
     updated_at = now()
 WHERE id = :log_id
 RETURNING {LOG_COLUMNS}
+""")
+
+DELETE_SQL = text("""
+DELETE FROM maintenance_records
+WHERE id = :log_id
+RETURNING id
 """)
 
 
@@ -95,3 +102,13 @@ def update_maintenance_log(
         raise HTTPException(status_code=404, detail="log_missing")
     db.commit()
     return row
+
+
+@router.delete("/{log_id}", response_model=MaintenanceLogDeleted)
+def delete_maintenance_log(log_id: int, db: Session = Depends(get_db)):
+    deleted = db.execute(DELETE_SQL, {"log_id": log_id}).scalar_one_or_none()
+    if deleted is None:
+        # 이미 삭제됐거나 없는 기록. 프론트가 판별하는 고정 에러 문자열 (스펙)
+        raise HTTPException(status_code=404, detail="log_missing")
+    db.commit()
+    return {"deleted": deleted}

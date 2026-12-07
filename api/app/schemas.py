@@ -278,6 +278,12 @@ class MaintenanceLogCreate(MaintenanceLogUpdate):
     )
 
 
+class MaintenanceLogDeleted(BaseModel):
+    """DELETE /api/maintenance-logs/{log_id} 응답"""
+
+    deleted: int  # 삭제된 log_id
+
+
 class MaintenanceLogList(BaseModel):
     """GET /api/maintenance-logs 응답. 기록이 없으면 logs=[]"""
 
