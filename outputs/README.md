@@ -31,8 +31,7 @@ outputs/
 │   ├── alarm_causes.csv
 │   └── alarm_state_final.csv
 ├── final_system/              # [선택 / db_export.zip 포함] 테스트 평가 요약표·샘플 경보 카드
-├── operating_points/          # [선택 / db_export.zip 포함] 운영점(헛경보 허용치) 비교표
-└── db_load_report.json        # [db/load/backfill.py 실행 시 생성] DB 적재 계획·건수 리포트
+└── operating_points/          # [선택 / db_export.zip 포함] 운영점(헛경보 허용치) 비교표
 ```
 
 ---
@@ -44,7 +43,7 @@ outputs/
 | **`models/`** | 공유 드라이브의 `wafers_model_v1.zip`을 풀거나, `01_train.py` 실행 시 생성 | 추론·평가·DB 내보내기(`02`~`04`)에 필요한 학습 완료 모델 18개와 전처리 기준 저장 |
 | **`fold_cache/`** | `01_train.py` 실행 시 자동 저장 (또는 `02`·`04`가 `ml/data/interim/`에서 자동 산출 후 저장) | 4초 원천 데이터를 10분 단위 18피처로 미리 계산해 둔 캐시. 한 번 생기면 `02`·`03`·`04`를 매번 다시 계산하지 않고 몇 초 만에 실행 |
 | **`inference_*/`** | `03_predict.py --out-dir outputs/inference_이름` 실행 시 생성 | 지정한 장비(또는 20대 전체)의 예측 확률·발령 경보·원인 진단 결과를 확인하는 폴더 |
-| **`db_export/`** | `04_export_for_db.py --out-dir outputs/db_export` 실행 (또는 `db_export.zip` 해제) 시 생성 | 로컬/서버 PostgreSQL DB(`db/load/backfill.py`)에 그대로 적재할 수 있는 CSV 4종 저장 |
+| **`db_export/`** | `04_export_for_db.py --out-dir outputs/db_export` 실행 (또는 `db_export.zip` 해제) 시 생성 | PostgreSQL DB 적재용 CSV 4종 저장 (`docker compose up` 시 `db/sql/` 초기화 스크립트가 `predictions.csv`·`alarms.csv`를 자동 적재) |
 | **`final_system/`** *(선택)* | `db_export.zip` 해제 시 포함 | 테스트 구간 95% 신뢰구간(`final_bootstrap_ci.csv`), 사건 분류(`final_event_classification.csv`), 샘플 경보 카드(`sample_alert_cards.json`) 등 평가 기록 |
 | **`operating_points/`** *(선택)* | `db_export.zip` 해제 시 포함 | 주간 헛경보 목표치별(`0.5`~`4.0회/주`) 재현율·F2·비용 절감 비교표 |
 

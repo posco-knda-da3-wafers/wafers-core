@@ -46,7 +46,7 @@ INSERT INTO faults (fault_sec, fault_name, tool_id, fault_type) VALUES (6533184,
 CREATE TABLE maintenance_records (
   id           bigserial   PRIMARY KEY,
   tool_id      varchar(5)  NOT NULL REFERENCES tools(tool_id),
-  alarm_id     bigint,                         -- alarms 테이블이 아직 없어 FK는 나중에 추가
+  alarm_id     bigint REFERENCES alrams(id),                         
   author TEXT NOT NULL,
   content  TEXT        NOT NULL,
   log_type TEXT NOT NULL,

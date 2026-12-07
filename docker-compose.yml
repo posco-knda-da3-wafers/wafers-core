@@ -51,6 +51,8 @@ services:
       - ./outputs/models/final_ensemble_manifest.json:/seed/final_ensemble_manifest.json:ro
       # 피처→설비 부위 매핑(참조 테이블): models(006)에 FK가 있어 그 다음(007)에 실행. 값은 SQL 안에 있음
       - ./db/sql/feature_subsystem_mapping.sql:/docker-entrypoint-initdb.d/007_feature_subsystem_mapping.sql:ro
+      # 원천 센서 로그 테이블(PHM CSV 24컬럼): FK 없음. 테이블·인덱스만 만들고 데이터는 넣지 않음
+      - ./db/sql/logs.sql:/docker-entrypoint-initdb.d/008_logs.sql:ro
     tmpfs:
       # 데이터를 메모리에 두어 컨테이너가 다시 뜰 때마다 빈 DB로 시작 → core.sql이 매번 실행됨
       - /var/lib/postgresql/data

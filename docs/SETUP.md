@@ -111,41 +111,6 @@ curl.exe http://localhost:8000/health/db
 {"status":"ok","database":"connected"}
 ```
 
-### 5-3. 데이터 1건 저장 (POST /ingest)
-
-PowerShell:
-
-```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:8000/ingest `
-  -ContentType "application/json" `
-  -Body '{"equipment_id":1,"temperature":62.5,"pressure":20.3,"rf_power":500.0}'
-```
-
-- 필수: `equipment_id`(정수), `temperature`, `pressure`, `rf_power`(실수)
-- 선택: `ts`(ISO 시각, 예: `2026-11-30T09:00:00+09:00`). 생략하면 서버 시각으로 저장됩니다.
-- 성공하면 HTTP 201과 함께 `id`가 포함된 저장 결과가 반환됩니다.
-
-### 5-4. 저장된 데이터 조회 (GET /readings)
-
-```powershell
-curl.exe "http://localhost:8000/readings?n=10"
-curl.exe "http://localhost:8000/readings?n=10&equipment_id=1"
-```
-
-- `n`: 최근 몇 건을 가져올지 (1~1000, 기본 10)
-- `equipment_id`: 특정 설비만 필터 (선택)
-
-### 5-5. 더미 데이터 한꺼번에 넣기
-
-`wafers` 환경을 활성화한 상태에서 `wafers-core` 폴더에서 실행합니다. (추가 설치 불필요)
-
-```powershell
-python scripts/seed_test_data.py --n 50
-```
-
-- 포트를 바꿨다면: `python scripts/seed_test_data.py --n 50 --url http://localhost:8001`
-- 끝나면 `5-4`의 `/readings`로 50건이 조회되는지 확인합니다.
-
 ## 6. 종료 / 초기화
 
 | 목적                                | 명령                       |

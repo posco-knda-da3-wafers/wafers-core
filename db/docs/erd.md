@@ -1,49 +1,51 @@
-# 모델 운영 DB ERD
+# DB ERD
 
-기준: `../sql/001_schema_plain.sql` (기본 일반 PostgreSQL) 및 `../sql/001_schema.sql` (선택 TimescaleDB hypertable). 8개 테이블의 PK/FK와 주요 컬럼만 표시합니다. `double_precision`은 SQL의 `double precision`입니다.
+기준: `../sql/`의 `core.sql`, `predictions.sql`, `alarms.sql`, `alarm_causes.sql`, `alarm_state.sql`, `models.sql`, `feature_subsystem_mapping.sql`, `logs.sql` (docker-compose가 실행하는 초기화 스크립트). `double_precision`은 SQL의 `double precision`입니다.
 
 ```mermaid
 erDiagram
-    model_registry {
-        varchar(64) model_version PK
-        text model_name
-        char(64) config_fingerprint UK
-        jsonb features_json
-        double_precision thr_p1
-        double_precision thr_p2
-        smallint debounce_steps
-        double_precision cooldown_hours
-        boolean p1_escalation_enabled
-        boolean is_active
+    tools {
+        smallserial id PK
+        varchar(5) tool_id UK
+        smallint tool_number
+        smallint module_number
     }
 
-    feature_subsystem_mapping {
-        varchar(64) model_version PK,FK
-        text feature_name PK
-        smallint feature_order
-        text feature_group
-        text subsystem
-        text kr_name
-        text recommended_action
+    users {
+        bigserial id PK
+        varchar(50) username
+        varchar(255) email UK
+        varchar(60) password "bcrypt hash"
+        varchar(12) employee_number UK
+        varchar(30) department
+        varchar(30) position
+        varchar entity_status
     }
 
-    evaluation_metrics {
-        bigserial metric_id PK
-        varchar(64) model_version FK
-        text eval_suite
-        text subset
-        text metric_name
-        double_precision metric_value
-        double_precision ci_lo
-        double_precision ci_hi
-        timestamptz evaluated_at
+    faults {
+        bigserial id PK
+        bigint fault_sec
+        varchar(64) fault_name
+        varchar(5) tool_id FK
+        varchar(32) fault_type
+    }
+
+    maintenance_records {
+        bigserial id PK
+        varchar(5) tool_id FK
+        bigint alarm_id "no FK constraint"
+        text author
+        text content
+        text log_type
+        timestamptz logged_at
+        timestamptz created_at
+        timestamptz updated_at
     }
 
     predictions {
-        varchar(16) tool_id PK
-        timestamptz checkpoint_ts PK "optional TimescaleDB 7d hypertable"
-        bigint checkpoint_sec
-        varchar(64) model_version PK,FK
+        varchar(5) tool_id PK,FK
+        bigint checkpoint_sec PK
+        timestamptz checkpoint_ts "generated: phm_ts(checkpoint_sec)"
         boolean is_fresh
         double_precision window_age_minutes
         double_precision p1_prob
@@ -52,88 +54,120 @@ erDiagram
         double_precision p2_logit
         boolean r2_triggered
         boolean r4_triggered
-        jsonb features_snapshot_json
     }
 
     alarms {
-        bigserial alarm_id PK
-        varchar(16) tool_id
-        varchar(64) model_version FK
-        timestamptz fired_ts
+        bigserial id PK
+        varchar(5) tool_id FK
         bigint fired_sec
-        timestamptz active_until
+        timestamptz fired_ts "generated: phm_ts(fired_sec)"
+        bigint active_until_sec
+        timestamptz active_until_ts "generated: phm_ts(active_until_sec)"
         text alarm_domain
         text alarm_tier
         boolean is_escalation
-        bigint parent_alarm_id FK
+        bigint parent_id FK "self reference, nullable"
         double_precision alarm_prob
         double_precision threshold_used
-        text ops_status
-    }
-
-    alarm_state {
-        varchar(16) tool_id PK
-        varchar(64) model_version PK,FK
-        timestamptz last_checkpoint_ts
-        bigint last_checkpoint_sec
-        smallint p1_consec_count
-        smallint p2_consec_count
-        timestamptz p1_active_until
-        timestamptz p2_active_until
-        bigint active_alarm_id FK
-        timestamptz r2_active_until
-        timestamptz r4_active_until
-        timestamptz updated_at
+        text shap_model_track
+        double_precision base_logit
+        double_precision history_abs_share_pct
+        double_precision sensor_abs_share_pct
+        text eval_match_status
+        boolean is_normal_48h_fa
+        double_precision lead_hours_effective
+        bigint source_dispatch_id
     }
 
     alarm_causes {
-        bigserial cause_id PK
+        bigserial id PK
         bigint alarm_id FK
-        varchar(64) model_version FK
-        text feature_name FK
+        text feature_name "no FK constraint"
         smallint rank_in_group
         text feature_group
         text subsystem
+        text feature_kr
         double_precision feature_value
         double_precision shap_logit
         text direction
         double_precision abs_share_pct
         double_precision group_abs_share_pct
+        text recommended_action
         text shap_method
     }
 
-    maintenance_feedback {
-        bigserial feedback_id PK
-        bigint alarm_id FK
-        varchar(16) tool_id
-        timestamptz inspected_at
-        text operator_id
-        text finding_code
-        text actual_fault_type
-        text action_taken
-        boolean usable_for_retrain
+    alarm_state {
+        bigserial id PK
+        varchar(5) tool_id FK
+        bigint last_checkpoint_sec
+        smallint p1_consec_count
+        smallint p2_consec_count
+        bigint p1_active_until_sec
+        bigint p2_active_until_sec
+        bigint active_alarm_id FK "nullable"
+        bigint r2_active_until_sec
+        bigint r4_active_until_sec
     }
 
-    model_registry ||--o{ feature_subsystem_mapping : "model_version"
-    model_registry ||--o{ evaluation_metrics : "model_version"
-    model_registry ||--o{ predictions : "model_version"
-    model_registry ||--o{ alarms : "model_version"
-    model_registry ||--o{ alarm_state : "model_version"
-    alarms o|--o{ alarms : "parent_alarm_id"
-    alarms o|--o{ alarm_state : "active_alarm_id"
-    alarms ||--o{ alarm_causes : "alarm_id + model_version"
-    feature_subsystem_mapping ||--o{ alarm_causes : "model_version + feature_name"
-    alarms o|--o{ maintenance_feedback : "alarm_id"
-```
+    models {
+        varchar(64) model_version PK
+        text model_name
+        char(64) config_fingerprint UK
+        double_precision thr_p1
+        double_precision thr_p2
+        smallint debounce_steps
+        double_precision cooldown_hours
+        jsonb manifest
+        boolean is_active
+        timestamptz created_at
+    }
 
-![모델 운영 DB ERD](erd.png)
+    feature_subsystem_mapping {
+        bigserial id PK
+        varchar(64) model_version FK
+        text feature_name
+        smallint feature_order
+        text feature_group
+        text subsystem
+        text kr_name
+        text physical_meaning
+        text recommended_action
+    }
+
+    logs {
+        bigserial id PK
+        bigint ts
+        varchar(16) tool_id
+        integer stage
+        integer lot
+        bigint runnum
+        integer recipe
+        double_precision recipe_step
+        double_precision sensors "17 sensor columns"
+    }
+
+    tools ||--o{ faults : "tool_id"
+    tools ||--o{ maintenance_records : "tool_id"
+    tools ||--o{ predictions : "tool_id"
+    tools ||--o{ alarms : "tool_id"
+    tools ||--o{ alarm_state : "tool_id"
+    alarms o|--o{ alarms : "parent_id"
+    alarms ||--o{ alarm_causes : "alarm_id"
+    alarms o|--o{ alarm_state : "active_alarm_id"
+    models ||--o{ feature_subsystem_mapping : "model_version"
+    alarms o|..o{ maintenance_records : "alarm_id (logical)"
+    feature_subsystem_mapping o|..o{ alarm_causes : "feature_name (logical)"
+```
 
 ## 읽는 법과 제약
 
-- 기본 스키마(`001_schema_plain.sql`)는 일반 PostgreSQL 테이블이며, TimescaleDB 확장을 사용하는 `001_schema.sql` 적용 시 `predictions`가 `checkpoint_ts` 기준 **7일 hypertable**로 분할됩니다. PK는 `(tool_id, checkpoint_ts, model_version)`입니다.
-- PK가 여러 컬럼에 표시되면 하나의 복합 PK입니다. FK는 참조에 참여하는 컬럼이며, 복합 FK는 관계 라벨에 전체 컬럼을 표시했습니다.
-- 관계의 `||`는 필수 1, `o|`는 선택 0..1, `o{`는 0..N입니다. 부모는 자식이 없어도 존재할 수 있습니다.
-- `alarms.parent_alarm_id`, `alarm_state.active_alarm_id`, `maintenance_feedback.alarm_id`는 NULL을 허용합니다. 그 외 표시된 FK는 필수입니다.
-- 복합 FK: `alarm_causes(alarm_id, model_version)` → `alarms(alarm_id, model_version)` (`ON DELETE CASCADE`); `alarm_causes(model_version, feature_name)` → `feature_subsystem_mapping(model_version, feature_name)`.
-- 추가 복합 UNIQUE: `feature_subsystem_mapping(model_version, feature_order)`; `alarms(tool_id, fired_ts, alarm_tier, model_version)` 및 `(alarm_id, model_version)`; `alarm_causes(alarm_id, feature_name)`; `evaluation_metrics(model_version, eval_suite, subset, track_or_rule, operating_point, metric_name)`.
-- `tool_id`는 PHM 장비 식별 문자열(`'01M01'`~`'10M02'`)이며, `checkpoint_ts`와 `fired_ts`는 `phm_ts(원본 초)`로 만든 합성 표시 시각(`2000-01-01T00:00:00Z + sec`)입니다.
+- 실선은 실제 FK 제약, 점선은 **FK 제약이 없는 논리적 관계**입니다.
+  - `maintenance_records.alarm_id` → `alarms.id`: `core.sql`이 `alarms`보다 먼저 실행되어 FK를 걸지 않았습니다(이후 추가하는 `ALTER TABLE`도 없음).
+  - `alarm_causes.feature_name` → `feature_subsystem_mapping.feature_name`: 값으로만 대응합니다.
+- 관계 기호: `||` 필수 1, `o|` 선택 0..1, `o{` 0..N. `alarms.parent_id`, `alarm_state.active_alarm_id`는 NULL을 허용합니다.
+- `tools.tool_id`(PHM 장비 코드 `'01M01'`~`'10M02'`)는 UNIQUE이며, 다른 테이블은 `tools.id`가 아니라 이 컬럼을 FK로 참조합니다.
+- 복합 PK: `predictions(tool_id, checkpoint_sec)`.
+- UNIQUE: `users.email`, `users.employee_number`, `models.config_fingerprint`, `feature_subsystem_mapping(model_version, feature_name)`, `feature_subsystem_mapping(model_version, feature_order)`.
+- CHECK: `models.thr_p1`·`thr_p2` 0~1, `debounce_steps > 0`, `cooldown_hours > 0`; `feature_subsystem_mapping.feature_order` 0~17, `feature_group IN ('history','sensor')`.
+- 생성 컬럼: `predictions.checkpoint_ts`, `alarms.fired_ts`, `alarms.active_until_ts`는 `phm_ts(*_sec)`(= `2000-01-01T00:00:00Z + sec`)로 자동 계산되는 합성 표시 시각입니다.
+- `logs`는 다른 테이블과 관계가 없는 원천 센서 로그 테이블입니다(인덱스 `logs_tool_ts(tool_id, ts)`). 센서 17개 컬럼은 다이어그램에서 `sensors` 한 줄로 줄였으며 전체 정의는 `logs.sql`을 참고하세요.
