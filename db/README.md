@@ -2,7 +2,7 @@
 
 최종 확정 D0 18피처 냉각손실 조기경보 모델(`d0_unweighted_v1.0`)의 예측·경보·원인진단(TreeSHAP)·상태머신·정비 피드백을 저장하는 PostgreSQL 스키마 초안과 멱등 백필 적재·검증 스크립트입니다.
 
-- 기존 팀 구성(`docker-compose.yml`, `.env.example`, `api/app/models.py`, `api/app/database.py`)은 수정하지 않고 공존하도록 구성했습니다.
+- 기존 팀 구성(`docker-compose.yml`, `.env.example`, `api/app/database.py`)은 수정하지 않고 공존하도록 구성했습니다.
 - `db/load/backfill.py`와 `db/load/validate.py`는 산출물과 CSV만 읽으며 학습·추론 코드를 실행하지 않습니다.
 
 ---
@@ -76,18 +76,3 @@ python -B db/load/validate.py --source outputs/models --export-dir outputs/db_ex
 
 - **시간 규약(`phm_ts`)**: PHM 2018 익명 정수초(`checkpoint_sec`, `fired_sec`)에 기준시각 **`2000-01-01T00:00:00Z`**을 더해 만든 합성 표시 시각(`TIMESTAMPTZ`)이며 실제 제조 날짜가 아닙니다. DB `CHECK`가 `*_ts = phm_ts(*_sec)` 일치를 강제합니다.
 - **멱등성**: 자연키(`UNIQUE`/`PRIMARY KEY`) 기준 UPSERT로 재실행해도 중복 적재되지 않으며, CSV의 경보 ID는 DB 시퀀스 전역 `alarm_id`로 변환해 `parent_alarm_id`·`active_alarm_id`·`alarm_causes.alarm_id` FK를 자동 재매핑합니다.
-
----
-
-## 조율 필요 (우리 스키마 vs `api/app/models.py` 차이)
-
-현재 `develop`의 `api/app/models.py`는 FastAPI-PostgreSQL 연동 테스트용 단일 테이블(`sensor_readings`)만 정의하고 있습니다. 아래 차이는 백엔드/API 팀원과 합의 후 통합할 항목입니다.
-
-| 비교 항목 | 현재 `api/app/models.py` (테스트용) | `db/sql/001_schema_plain.sql` (ML 운영 초안) | 조율 필요 사항 |
-|---|---|---|---|
-| **테이블 구성** | `sensor_readings` **1개** (원천 센서 수집 테스트) | 모델 운영·예측·경보·원인·피드백 **8개** (`model_registry`, `feature_subsystem_mapping`, `evaluation_metrics`, `predictions`, `alarms`, `alarm_state`, `alarm_causes`, `maintenance_feedback`) | 테이블명 충돌은 없어 즉시 공존 가능. 원천 수집 테이블(`sensor_readings`)과 모델 출력 8개 테이블을 동일 DB에서 함께 운영할지 확정 필요 |
-| **장비 식별자** | `equipment_id: int` (정수 `1`, `2`, …) | `tool_id: varchar(16)` (PHM 장비 코드 `'01M01'`~`'10M02'`) | API·DB 간 장비 키를 `tool_id varchar(16)`로 통일할지, 별도 `tools(equipment_id PK, tool_code UNIQUE)` 마스터 테이블을 둘지 결정 필요 |
-| **센서 컬럼 (`sensor_readings`)** | 테스트용 3개 (`temperature`, `pressure`, `rf_power`) | 모델 입력용 원천 테이블은 스키마 범위 외. 단, D0 18피처 실시간 추론에는 4초 원천 **10컬럼** 필수(`time`, `Tool`, `FIXTURESHUTTERPOSITION`, `recipe`, `recipe_step`, 물리센서 5종, PM 카운터 3종) | `POST /ingest` 스키마를 PHM 필수 10컬럼으로 확장할지, 1단계에서는 `predictions`·`alarms`·`alarm_causes` 조회 API(`GET`)부터 우선 구현할지 결정 필요 |
-| **시각 표현** | `ts: TIMESTAMPTZ DEFAULT now()` (실제 서버 시각) | `checkpoint_ts`/`fired_ts` (`TIMESTAMPTZ`) + 원본 익명 정수초 `checkpoint_sec`/`fired_sec` (`BIGINT`) 이중 저장 + `CHECK(*_ts = phm_ts(*_sec))` | 데모·백필 재생 시 `phm_ts` 규약 유지 여부 및 향후 실공정 실시간 시각 전환 시 `*_sec` CHECK 제약 완화/분리 방안 합의 필요 |
-| **스키마 관리 방식** | FastAPI `lifespan`에서 `Base.metadata.create_all(engine)` 자동 생성 | SQL DDL 파일(`001_schema_plain.sql`) 명시 적용 (`CHECK`·복합 FK·`phm_ts` 함수 포함) | SQLAlchemy ORM 모델에 8개 테이블을 매핑하되 DDL/Alembic 마이그레이션을 단일 진실 원천(SSOT)으로 둘지, `docker-entrypoint-initdb.d` 자동 초기화로 연결할지 결정 필요 |
-| **DB 엔진 / 접속 URL** | `postgres:16`(일반 PG), `DATABASE_URL=postgresql+psycopg://...` | `001_schema_plain.sql`은 일반 `postgres:16`과 100% 호환(`backfill.py`도 `+psycopg` URL 정규화 지원). TimescaleDB는 `001_schema.sql` 선택 적용 | 현재 `postgres:16` 유지로 바로 개발 가능. 장기 시계열 압축/파티셔닝 필요 시 `timescale/timescaledb:latest-pg16` 전환 여부 추후 결정 |
