@@ -1,0 +1,114 @@
+# EC2 배포: main 에 API/DB/compose 관련 변경이 들어오면 자동 실행, 또는 Actions 탭에서 수동 실행
+# 동작: SSH 접속 → 실행한 커밋으로 코드 갱신 → compose up -d --build → /health/db 확인 → 실패 시 이전 커밋으로 롤백
+# 필요한 Secrets: EC2_HOST, EC2_USER, EC2_SSH_KEY, APP_DIR
+# ※ .env 와 outputs/(시드 CSV, manifest)는 git 에 없으므로 EC2 에 미리 둬야 함 (git reset 으로 지워지지 않음)
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "db/**"
+      - "docker-compose.yml"
+      - "docker-compose.prod.yml"
+      - ".github/workflows/deploy.yml"
+  # 수동 실행에는 paths 필터가 적용되지 않음 → 언제든 재배포 가능
+  workflow_dispatch:
+    inputs:
+      reset_db:
+        description: "DB 볼륨 삭제 후 SQL/CSV 로 재적재 (실행 전 자동 백업)"
+        type: boolean
+        default: false
+      confirm:
+        description: "재초기화하려면 RESET 입력"
+        type: string
+        default: ""
+
+# 배포가 겹치지 않도록 한 번에 하나만 실행 (진행 중인 배포는 취소하지 않음)
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+# GITHUB_TOKEN 권한 최소화 (이 워크플로는 레포에 쓰지 않음)
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 재초기화 입력 확인
+        env:
+          RESET_DB: ${{ inputs.reset_db }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$RESET_DB" = "true" ] && [ "$CONFIRM" != "RESET" ]; then
+            echo "::error::DB 재초기화를 하려면 confirm 에 RESET 을 입력하세요."
+            exit 1
+          fi
+
+      - name: EC2 배포
+        # SSH 키를 넘기는 외부 action 이므로 태그 대신 커밋 SHA 로 고정 (태그가 바뀌어도 코드가 바뀌지 않음)
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          # push 이벤트에서는 inputs 가 비어 있음 → "true" 가 아니므로 재초기화 안 함
+          RESET_DB: ${{ inputs.reset_db }}
+          DEPLOY_SHA: ${{ github.sha }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          envs: RESET_DB,DEPLOY_SHA,APP_DIR
+          command_timeout: 30m
+          script: |
+            set -e
+            cd "$APP_DIR"
+            COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+
+            # 롤백 지점 기록 후 실행한 커밋으로 코드 갱신 (untracked 인 .env, outputs/ 는 유지됨)
+            PREV=$(git rev-parse HEAD)
+            git fetch origin
+            git reset --hard "$DEPLOY_SHA"
+            echo "배포: $PREV → $DEPLOY_SHA"
+
+            # (선택) DB 재초기화: 백업 → 볼륨 삭제. initdb SQL 은 빈 볼륨에서만 실행되므로 필요
+            ATTEMPTS=20
+            if [ "$RESET_DB" = "true" ]; then
+              BACKUP_DIR="$APP_DIR/../wafers-backups"
+              mkdir -p "$BACKUP_DIR"
+              BACKUP="$BACKUP_DIR/$(date +%Y%m%d-%H%M%S).sql"
+              if $COMPOSE exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$BACKUP"; then
+                echo "백업 완료: $BACKUP"
+              else
+                rm -f "$BACKUP"
+                echo "백업 생략 (DB 컨테이너가 실행 중이 아님)"
+              fi
+              $COMPOSE down -v
+              ATTEMPTS=60  # 초기 적재(CSV COPY)에 시간이 걸리므로 대기를 늘림
+            fi
+
+            # 빌드/기동 실패와 헬스체크 실패 모두 롤백으로 처리하기 위해 여기부터 set -e 해제
+            set +e
+            OK=""
+            if $COMPOSE up -d --build; then
+              PORT=$(grep -E '^API_PORT=' .env | cut -d= -f2 | tr -d '\r')
+              PORT=${PORT:-8000}
+              for i in $(seq 1 "$ATTEMPTS"); do
+                if curl -fsS "http://127.0.0.1:$PORT/health/db"; then OK=1; break; fi
+                sleep 3
+              done
+            fi
+
+            if [ -z "$OK" ]; then
+              echo "::error::배포 실패 → $PREV 로 롤백합니다."
+              $COMPOSE logs --tail=50 api
+              git reset --hard "$PREV"
+              $COMPOSE up -d --build
+              exit 1
+            fi
+
+            echo ""
+            echo "배포 성공: $DEPLOY_SHA"
+            docker image prune -f

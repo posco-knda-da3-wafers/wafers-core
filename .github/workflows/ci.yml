@@ -1,0 +1,35 @@
+# PR 검증: API Docker 이미지 빌드 + compose 설정 문법 확인 (배포는 하지 않음)
+# branch protection 에서 required check 로 "build" 를 지정해 실패한 PR 머지를 막는다.
+# ※ paths 필터를 넣지 않는 이유: required check 가 skip 되면 PR 이 머지 불가 상태로 멈춤
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: API 이미지 빌드 (push 안 함)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./api
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: compose 설정 문법 검증 (개발 + 배포 조합)
+        env:
+          # .env 는 git 에 없으므로 검증용 더미 값
+          POSTGRES_DB: ci
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
