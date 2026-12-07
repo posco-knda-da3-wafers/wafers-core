@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ReadingCreate(BaseModel):
@@ -134,3 +134,157 @@ class ToolList(BaseModel):
     """GET /api/tools 응답"""
 
     tools: list[ToolState]
+
+
+class PredictionPoint(BaseModel):
+    """그래프 점 1개. 프론트 스펙대로 짧은 키 사용"""
+
+    ts: datetime  # checkpoint_ts
+    p1: float | None  # p1_prob (is_fresh=false 면 null 가능)
+    p2: float | None  # p2_prob
+    fresh: bool  # is_fresh
+    r2: bool  # r2_triggered
+    r4: bool  # r4_triggered
+
+
+class AlarmMarker(BaseModel):
+    """그래프 구간 안에서 발령된 경보 마커"""
+
+    alarm_id: int
+    alarm_tier: str
+    fired_ts: datetime
+    active_until: datetime
+    alarm_prob: float | None
+
+
+class ToolPredictions(BaseModel):
+    """GET /api/tools/{tool_id}/predictions 응답"""
+
+    tool_id: str
+    as_of: datetime  # 그래프 오른쪽 끝 기준 시각
+    hours: int
+    step_minutes: int
+    thr_p1: float  # models.thr_p1 (P1 6h 기준 점선)
+    thr_p2: float  # models.thr_p2 (P2 24h 기준 점선)
+    points: list[PredictionPoint]  # 시간순
+    alarms: list[AlarmMarker]  # 발령 시각순
+
+
+class AlarmInfo(BaseModel):
+    """경보 1건 상세 (alarms 테이블)"""
+
+    alarm_id: int
+    tool_id: str
+    alarm_tier: str  # P1_new / P2_new / P1_escalation
+    alarm_prob: float | None  # 발령 당시 확률
+    threshold_used: float | None  # 당시 적용 기준 확률
+    fired_ts: datetime
+    history_abs_share_pct: float | None  # 고장 이력 피처 기여 비중(%)
+    sensor_abs_share_pct: float | None  # 센서 피처 기여 비중(%)
+    alarm_domain: str  # cooling_loss / pressure_high_rule
+    is_escalation: bool  # P2→P1 승격 여부
+    parent_alarm_id: int | None  # 승격 시 부모 경보 ID
+    active_until: datetime
+    shap_model_track: str | None  # P1_6h / P2_24h
+    base_logit: float | None
+
+
+class SubsystemShare(BaseModel):
+    """부위(subsystem, feature_group)별 원인 기여 집계. 2D 절개도 강조용"""
+
+    subsystem: str
+    group: Literal["history", "sensor"]  # alarm_causes.feature_group
+    risk_share_pct: float  # 위험을 올린(risk) 요인의 비중 합
+    top_action: str | None  # risk 요인 중 비중 1위의 권장 조치. risk 가 없으면 null
+    abs_share_pct: float  # 위험+안심 전체 비중 합
+
+
+class AlarmCause(BaseModel):
+    """피처별 원인 기여 1행 (alarm_causes)"""
+
+    feature_kr: str
+    feature_value: float | None
+    direction: Literal["risk", "protective"]
+    abs_share_pct: float
+    rank_in_group: int
+    feature_group: Literal["history", "sensor"]
+    feature_name: str
+    subsystem: str
+    shap_logit: float  # +위험, -안심
+    group_abs_share_pct: float
+    recommended_action: str
+
+
+class AlarmDetail(BaseModel):
+    """GET /api/alarms/{alarm_id} 응답"""
+
+    alarm: AlarmInfo
+    subsystems: list[SubsystemShare]  # risk_share_pct 내림차순
+    causes: list[AlarmCause]  # abs_share_pct 내림차순
+
+
+class MaintenanceLog(BaseModel):
+    """정비 기록 1건 (maintenance_records)"""
+
+    log_id: int  # maintenance_records.id
+    tool_id: str
+    alarm_id: int | None  # 연결 경보. 자발 점검이면 null
+    author: str
+    logged_at: datetime | None  # 실제 현장 작업 시각
+    log_type: str  # depart / arrive / inspect / done / other
+    content: str
+    created_at: datetime | None
+    updated_at: datetime | None
+
+
+class MaintenanceLogUpdate(BaseModel):
+    """PUT /api/maintenance-logs/{log_id} 요청 본문 = 수정 가능한 필드 전체.
+    tool_id·alarm_id 는 수정 대상이 아니라서 정의하지 않는다 (본문에 와도 무시됨)."""
+
+    logged_at: datetime  # 실제 현장 작업 시각 (시간대 포함 ISO 문자열)
+    log_type: Literal["depart", "arrive", "inspect", "done", "other"]
+    content: str = Field(min_length=1)
+    author: str = Field(min_length=1)  # 대시보드 서버가 로그인 세션에서 주입
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "logged_at": "2026-12-03T20:45:00+09:00",
+                "log_type": "other",
+                "content": "대상: 냉각 유량 조절기 / 방법: 조치 후 유량 표시 추이를 확인 / 결과: 재점검 내용 기록.",
+                "author": "설비 책임자",
+            }
+        }
+    )
+
+
+class MaintenanceLogCreate(MaintenanceLogUpdate):
+    """POST /api/maintenance-logs 요청 본문 = 수정 필드 + 대상 설비·경보"""
+
+    tool_id: str
+    alarm_id: int | None = None  # 연결 경보. 자발 점검이면 생략/null
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "tool_id": "03M02",
+                "alarm_id": 156,
+                "logged_at": "2026-12-03T20:45:00+09:00",
+                "log_type": "other",
+                "content": "조치 후 냉각 유량 표시값을 다시 확인하고 점검 결과를 정리함.",
+                "author": "설비 책임자",
+            }
+        }
+    )
+
+
+class MaintenanceLogDeleted(BaseModel):
+    """DELETE /api/maintenance-logs/{log_id} 응답"""
+
+    deleted: int  # 삭제된 log_id
+
+
+class MaintenanceLogList(BaseModel):
+    """GET /api/maintenance-logs 응답. 기록이 없으면 logs=[]"""
+
+    logs: list[MaintenanceLog]  # logged_at 최신순
