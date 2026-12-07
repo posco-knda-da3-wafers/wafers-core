@@ -1,3 +1,5 @@
+# 로컬 개발용 설정. 배포는 docker-compose.prod.yml 과 함께 사용:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 services:
   api:
     build: ./api
