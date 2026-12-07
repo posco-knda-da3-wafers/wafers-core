@@ -1,0 +1,2 @@
+# Optional MLflow Tracking / Model Registry UI dependencies (excluded from api/Dockerfile)
+mlflow>=3.0,<4

@@ -1,0 +1,272 @@
+from __future__ import annotations
+import hashlib
+import inspect
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+import lightgbm
+import numpy as np
+import pandas as pd
+import xgboost
+from catboost import CatBoostClassifier, Pool
+from sklearn.metrics import average_precision_score
+from .config import ALARM_COOLDOWN_HOURS, ALARM_DEBOUNCE_STEPS, BUFFER_MAX_HOURS, CAL_END_FRAC, CAL_START_FRAC, CORE_FEATURES, DEFAULT_THR_P1, DEFAULT_THR_P2, EXCLUDED_TOOL, FAMILIES, FINAL_MODELS_DIR, FOLD_WEIGHTS, HOURS_COOL, LF_FOLDS, NO_FUTURE_FAULT_HOURS, PRESSURE_HIGH_OPERATIONAL_RULES, RANDOM_SEED, SPLIT_PURGE_HOURS, STAGE2_STATUS, TEST_START_FRAC, TRAIN_STRIDE_STEPS
+from .data import fresh_mask, prepare_train_indices
+
+@dataclass
+class LoadedBaseModel:
+    family: str
+    model: object
+    xgb_iteration_range: tuple[int, int] | None = None
+    source_file: str = ''
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        x32 = np.asarray(X, dtype=np.float32)
+        if self.family == 'lgb':
+            if isinstance(self.model, lightgbm.Booster):
+                return np.asarray(self.model.predict(x32, num_threads=8), dtype=np.float64)
+            return np.asarray(self.model.predict_proba(x32)[:, 1], dtype=np.float64)
+        if self.family == 'xgb':
+            dmat = xgboost.DMatrix(x32, nthread=8)
+            booster = self.model if isinstance(self.model, xgboost.Booster) else self.model.get_booster()
+            if self.xgb_iteration_range is not None:
+                return np.asarray(booster.predict(dmat, iteration_range=self.xgb_iteration_range), dtype=np.float64)
+            return np.asarray(booster.predict(dmat), dtype=np.float64)
+        if self.family == 'cat':
+            return np.asarray(self.model.predict_proba(x32, thread_count=8)[:, 1], dtype=np.float64)
+        raise ValueError(f'지원하지 않는 모델 패밀리: {self.family}')
+
+    def predict_logit_shap(self, X: np.ndarray) -> np.ndarray:
+        x32 = np.asarray(X, dtype=np.float32)
+        if self.family == 'lgb':
+            if isinstance(self.model, lightgbm.Booster):
+                return np.asarray(self.model.predict(x32, pred_contrib=True), dtype=np.float64)
+            return np.asarray(self.model.predict(x32, pred_contrib=True), dtype=np.float64)
+        if self.family == 'xgb':
+            dmat = xgboost.DMatrix(x32)
+            booster = self.model if isinstance(self.model, xgboost.Booster) else self.model.get_booster()
+            if self.xgb_iteration_range is not None:
+                return np.asarray(booster.predict(dmat, pred_contribs=True, iteration_range=self.xgb_iteration_range), dtype=np.float64)
+            return np.asarray(booster.predict(dmat, pred_contribs=True), dtype=np.float64)
+        if self.family == 'cat':
+            return np.asarray(self.model.get_feature_importance(Pool(x32), type='ShapValues'), dtype=np.float64)
+        raise ValueError(f'지원하지 않는 모델 패밀리: {self.family}')
+
+def load_native_model(family: str, model_path: Path | str) -> LoadedBaseModel:
+    p = Path(model_path)
+    if not p.exists():
+        raise FileNotFoundError(f'모델 파일 없음: {p}')
+    if family == 'lgb':
+        booster = lightgbm.Booster(model_file=str(p))
+        return LoadedBaseModel(family='lgb', model=booster, source_file=p.name)
+    if family == 'xgb':
+        booster = xgboost.Booster()
+        booster.load_model(str(p))
+        booster.set_param({"nthread": 8})
+        bi_attr = booster.attr('best_iteration')
+        iter_range = (0, int(bi_attr) + 1) if bi_attr is not None else None
+        return LoadedBaseModel(family='xgb', model=booster, xgb_iteration_range=iter_range, source_file=p.name)
+    if family == 'cat':
+        cb = CatBoostClassifier()
+        cb.load_model(str(p))
+        return LoadedBaseModel(family='cat', model=cb, source_file=p.name)
+    raise ValueError(f'지원하지 않는 모델 패밀리: {family}')
+
+def wrap_fitted_model(family: str, fitted_model: object, source_file: str='') -> LoadedBaseModel:
+    iter_range = None
+    if family == 'xgb':
+        bi = getattr(fitted_model, 'best_iteration', None)
+        if bi is not None:
+            iter_range = (0, int(bi) + 1)
+    return LoadedBaseModel(family=family, model=fitted_model, xgb_iteration_range=iter_range, source_file=source_file)
+
+def get_best_num_trees(family: str, fitted_model: object) -> int:
+    if family == 'lgb':
+        bi = getattr(fitted_model, 'best_iteration_', None)
+        return max(int(bi) if bi and bi > 0 else int(fitted_model.n_estimators), 25)
+    if family == 'xgb':
+        bi = getattr(fitted_model, 'best_iteration', None)
+        return max(int(bi) + 1 if bi is not None else int(fitted_model.n_estimators), 25)
+    if family == 'cat':
+        bi = fitted_model.get_best_iteration()
+        return max(int(bi) + 1 if bi is not None and bi >= 0 else int(fitted_model.tree_count_), 25)
+    raise ValueError(family)
+
+def fit_gbdt_unweighted(family: str, tr_df: pd.DataFrame, va_df: pd.DataFrame | None, feature_columns: list[str] | tuple[str, ...]=CORE_FEATURES, hours_col: str=HOURS_COOL, window_hours: int=24, seed: int=RANDOM_SEED, fixed_trees: int | None=None):
+    fcols = list(feature_columns)
+    tr_h = tr_df[hours_col].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64)
+    keep_tr = np.array(fresh_mask(tr_df), dtype=bool, copy=True)
+    if BUFFER_MAX_HOURS > window_hours:
+        keep_tr &= ~((tr_h >= window_hours) & (tr_h < BUFFER_MAX_HOURS))
+    tr_cand = tr_df.loc[keep_tr]
+    tr_rel_idx = prepare_train_indices(tr_cand, fresh_only=False, stride=TRAIN_STRIDE_STEPS, window_hours=window_hours)
+    tr_sub = tr_cand.iloc[tr_rel_idx]
+    tr_y = (tr_sub[hours_col].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) < window_hours).astype('int8')
+    X_tr = tr_sub[fcols].to_numpy(dtype=np.float32)
+    w_tr = np.ones(len(tr_y), dtype=np.float64)
+    X_va, va_y, w_va = (None, None, None)
+    if va_df is not None:
+        va_sub = va_df.loc[fresh_mask(va_df)]
+        va_y = (va_sub[hours_col].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) < window_hours).astype('int8')
+        X_va = va_sub[fcols].to_numpy(dtype=np.float32)
+        w_va = np.ones(len(va_y), dtype=np.float64)
+    n_feat = len(fcols)
+    colsample = 0.35 if n_feat > 10 else 0.8
+    rsm = 0.4 if n_feat > 10 else 0.8
+    if family == 'lgb':
+        min_child = max(120, min(350, len(tr_y) // 180))
+        n_est = max(int(fixed_trees), 25) if fixed_trees is not None else 700
+        model = lightgbm.LGBMClassifier(n_estimators=n_est, learning_rate=0.02, max_depth=4, num_leaves=12, min_child_samples=min_child, min_split_gain=1.2, subsample=0.7, subsample_freq=1, colsample_bytree=colsample, reg_alpha=10.0, reg_lambda=50.0, random_state=seed, n_jobs=8, verbose=-1)
+        if fixed_trees is None and X_va is not None:
+            model.fit(X_tr, tr_y, sample_weight=w_tr, eval_set=[(X_va, va_y)], eval_sample_weight=[w_va], eval_metric='binary_logloss', callbacks=[lightgbm.early_stopping(55, verbose=False)])
+        else:
+            model.fit(X_tr, tr_y, sample_weight=w_tr)
+        return model
+    if family == 'xgb':
+        n_est = max(int(fixed_trees), 25) if fixed_trees is not None else 700
+        kw = dict(n_estimators=n_est, learning_rate=0.02, max_depth=4, min_child_weight=60.0, gamma=1.0, subsample=0.7, colsample_bytree=colsample, reg_alpha=10.0, reg_lambda=50.0, tree_method='hist', device='cpu', n_jobs=8, eval_metric='logloss', random_state=seed)
+        if fixed_trees is None and X_va is not None:
+            kw['early_stopping_rounds'] = 55
+        model = xgboost.XGBClassifier(**kw)
+        if fixed_trees is None and X_va is not None:
+            model.fit(X_tr, tr_y, sample_weight=w_tr, eval_set=[(X_va, va_y)], sample_weight_eval_set=[w_va], verbose=False)
+        else:
+            model.fit(X_tr, tr_y, sample_weight=w_tr, verbose=False)
+        return model
+    if family == 'cat':
+        n_est = max(int(fixed_trees), 25) if fixed_trees is not None else 600
+        tr_pool = Pool(X_tr, tr_y, weight=w_tr)
+        kw = dict(iterations=n_est, learning_rate=0.035, depth=4, l2_leaf_reg=35.0, random_strength=1.5, rsm=rsm, subsample=0.7, bootstrap_type='Bernoulli', loss_function='Logloss', random_seed=seed, thread_count=8, verbose=False, allow_writing_files=False)
+        if fixed_trees is None and X_va is not None:
+            kw['eval_metric'] = 'Logloss'
+            kw['early_stopping_rounds'] = 45
+            va_pool = Pool(X_va, va_y, weight=w_va)
+            model = CatBoostClassifier(**kw)
+            model.fit(tr_pool, eval_set=va_pool, use_best_model=True, verbose=False)
+        else:
+            model = CatBoostClassifier(**kw)
+            model.fit(tr_pool, verbose=False)
+        return model
+    raise ValueError(f'지원하지 않는 모델 패밀리: {family}')
+
+def compute_fam_weights_on_tune(tune_df: pd.DataFrame, tune_preds_by_fam: dict[str, np.ndarray], hours_col: str=HOURS_COOL, window_hours: int=24, families: tuple[str, ...]=FAMILIES) -> dict[str, float]:
+    fr = fresh_mask(tune_df)
+    ex_fr = fr & (tune_df['tool'].astype(str).to_numpy() != EXCLUDED_TOOL)
+    y = (tune_df[hours_col].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) < window_hours).astype('int8')
+    ws = []
+    for fam in families:
+        p = np.clip(tune_preds_by_fam[fam], 1e-05, 1.0 - 1e-05)
+        sc = float(average_precision_score(y[ex_fr], p[ex_fr])) if int(y[ex_fr].sum()) > 0 else 0.05
+        ws.append(max(sc if np.isfinite(sc) else 0.05, 0.02))
+    arr = np.asarray(ws, dtype=np.float64)
+    arr /= arr.sum()
+    return {fam: float(w) for fam, w in zip(families, arr)}
+
+def combine_fold_and_fam_logits(fold_preds_by_fam: dict[str, list[np.ndarray]], fold_weights: list[float] | tuple[float, ...] | np.ndarray, fam_weights: dict[str, float], families: tuple[str, ...]=FAMILIES) -> tuple[np.ndarray, np.ndarray]:
+    fw = np.asarray([fam_weights[f] for f in families], dtype=np.float64)
+    fw /= fw.sum()
+    bw = np.asarray(fold_weights, dtype=np.float64)
+    bw /= bw.sum()
+    fam_logits = []
+    for fam in families:
+        mat = np.vstack(fold_preds_by_fam[fam]).astype(np.float64)
+        p_fam = np.clip(np.average(mat, axis=0, weights=bw), 1e-05, 1.0 - 1e-05)
+        fam_logits.append(np.log(p_fam / (1.0 - p_fam)))
+    ens_logit = np.average(np.vstack(fam_logits), axis=0, weights=fw)
+    ens_prob = 1.0 / (1.0 + np.exp(-ens_logit))
+    return (ens_prob, ens_logit)
+
+def compute_model_fingerprint(features: list[str] | tuple[str, ...]=CORE_FEATURES) -> str:
+    payload = {'features': list(features), 'imbalance_method': 'none', 'es_weighted': False, 'folds': [list(f) for f in LF_FOLDS], 'fold_weights': list(FOLD_WEIGHTS), 'cal_window': [CAL_START_FRAC, CAL_END_FRAC], 'test_start': TEST_START_FRAC, 'purge_hours': SPLIT_PURGE_HOURS, 'buffer_max_hours': BUFFER_MAX_HOURS, 'seed': RANDOM_SEED, 'train_code_sha': hashlib.sha256(inspect.getsource(fit_gbdt_unweighted).encode('utf-8')).hexdigest()}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+@dataclass
+class COREEnsembleModel:
+    features: list[str]
+    models_by_w: dict[int, dict[str, list[LoadedBaseModel]]]
+    fam_weights_by_w: dict[int, dict[str, float]]
+    fold_weights: list[float] = field(default_factory=lambda: list(FOLD_WEIGHTS))
+    thr_p1: float = DEFAULT_THR_P1
+    thr_p2: float = DEFAULT_THR_P2
+    locked_trees_by_w: dict[int, dict[str, int]] = field(default_factory=dict)
+    config_fingerprint: str = ''
+    model_name: str = 'Final_CORE_unweighted'
+
+    def _resolve_fold_matrices(self, X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...]) -> list[np.ndarray]:
+        n_folds = len(self.fold_weights)
+        if not isinstance(X, (list, tuple)):
+            raise ValueError(f'폴드별 {n_folds}개 입력(list/tuple)이 필요합니다 (단일 전처리기·단일 행렬 복제 fallback 금지).')
+        if len(X) != n_folds:
+            raise ValueError(f'폴드 입력 수 불일치: 받은 개수={len(X)}, 기대 개수={n_folds}')
+        mats: list[np.ndarray] = []
+        n_rows: int | None = None
+        for k_idx, item in enumerate(X):
+            if isinstance(item, pd.DataFrame):
+                arr = item[self.features].to_numpy(dtype=np.float32)
+            else:
+                arr = np.asarray(item, dtype=np.float32)
+            if arr.ndim == 1:
+                arr = arr[None, :]
+            if arr.ndim != 2 or arr.shape[1] != len(self.features):
+                raise ValueError(f'폴드 {k_idx + 1} 입력 차원 오류: shape={arr.shape}, 기대 열 수={len(self.features)}')
+            if n_rows is None:
+                n_rows = arr.shape[0]
+            elif arr.shape[0] != n_rows:
+                raise ValueError(f'폴드 간 행 수 불일치: fold1={n_rows} vs fold{k_idx + 1}={arr.shape[0]}')
+            mats.append(arr)
+        return mats
+
+    def predict_track(self, window_hours: int, X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...]) -> tuple[np.ndarray, np.ndarray]:
+        mats = self._resolve_fold_matrices(X)
+        fold_preds: dict[str, list[np.ndarray]] = {fam: [] for fam in FAMILIES}
+        for fam in FAMILIES:
+            for k_idx, wrapped in enumerate(self.models_by_w[window_hours][fam]):
+                fold_preds[fam].append(wrapped.predict_proba(mats[k_idx]))
+        return combine_fold_and_fam_logits(fold_preds, self.fold_weights, self.fam_weights_by_w[window_hours], FAMILIES)
+
+    def predict_proba(self, X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...]) -> dict[str, np.ndarray]:
+        p1, l1 = self.predict_track(6, X)
+        p2, l2 = self.predict_track(24, X)
+        return {'p1_prob': p1, 'p1_logit': l1, 'p2_prob': p2, 'p2_logit': l2}
+
+    def save(self, models_dir: Path | str) -> Path:
+        out_dir = Path(models_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        saved_files: dict[str, dict[str, list[str]]] = {}
+        for w_h, w_tag in [(6, 'p1_6h'), (24, 'p2_24h')]:
+            saved_files[w_tag] = {}
+            for fam in FAMILIES:
+                saved_files[w_tag][fam] = []
+                for f_i, wrapped in enumerate(self.models_by_w[w_h][fam]):
+                    stem = f'{w_tag}_{fam}_fold{f_i + 1}'
+                    mdl = wrapped.model
+                    if fam == 'lgb':
+                        fp = out_dir / f'{stem}.txt'
+                        booster = mdl if isinstance(mdl, lightgbm.Booster) else mdl.booster_
+                        booster.save_model(str(fp))
+                    elif fam == 'xgb':
+                        fp = out_dir / f'{stem}.json'
+                        booster = mdl if isinstance(mdl, xgboost.Booster) else mdl.get_booster()
+                        booster.save_model(str(fp))
+                    elif fam == 'cat':
+                        fp = out_dir / f'{stem}.cbm'
+                        mdl.save_model(str(fp))
+                    else:
+                        raise ValueError(fam)
+                    saved_files[w_tag][fam].append(fp.name)
+        manifest = {'model_name': self.model_name, 'config_fingerprint': self.config_fingerprint or compute_model_fingerprint(self.features), 'features': list(self.features), 'imbalance_method': 'none', 'es_weighted': False, 'folds': [list(f) for f in LF_FOLDS], 'fold_weights': list(self.fold_weights), 'fam_weights_p1_6h': {k: float(v) for k, v in self.fam_weights_by_w[6].items()}, 'fam_weights_p2_24h': {k: float(v) for k, v in self.fam_weights_by_w[24].items()}, 'locked_trees_p1_6h': self.locked_trees_by_w.get(6, {}), 'locked_trees_p2_24h': self.locked_trees_by_w.get(24, {}), 'thresholds': {'thr_p1_cal_0p8_fa_wk': float(self.thr_p1), 'thr_p2_cal_1p5_fa_wk': float(self.thr_p2), 'debounce_steps': ALARM_DEBOUNCE_STEPS, 'cooldown_hours': ALARM_COOLDOWN_HOURS, 'p1_escalation_during_p2_cooldown': True}, 'stage2_status': STAGE2_STATUS, 'pressure_high_operational_rules': list(PRESSURE_HIGH_OPERATIONAL_RULES), 'model_files': saved_files}
+        mpath = out_dir / 'final_ensemble_manifest.json'
+        mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
+        return mpath
+
+    @classmethod
+    def load(cls, models_dir: Path | str | None=None) -> 'COREEnsembleModel':
+        mdir = Path(os.environ.get('WAFERS_MODELS_DIR', FINAL_MODELS_DIR)) if models_dir is None else Path(models_dir)
+        manifest = json.loads((mdir / 'final_ensemble_manifest.json').read_text(encoding='utf-8'))
+        models_by_w: dict[int, dict[str, list[LoadedBaseModel]]] = {6: {}, 24: {}}
+        for w_h, w_tag in [(6, 'p1_6h'), (24, 'p2_24h')]:
+            for fam in FAMILIES:
+                models_by_w[w_h][fam] = [load_native_model(fam, mdir / fname) for fname in manifest['model_files'][w_tag][fam]]
+        thrs = manifest.get('thresholds', {})
+        return cls(features=list(manifest['features']), models_by_w=models_by_w, fam_weights_by_w={6: {k: float(v) for k, v in manifest['fam_weights_p1_6h'].items()}, 24: {k: float(v) for k, v in manifest['fam_weights_p2_24h'].items()}}, fold_weights=[float(x) for x in manifest['fold_weights']], thr_p1=float(thrs.get('thr_p1_cal_0p8_fa_wk', DEFAULT_THR_P1)), thr_p2=float(thrs.get('thr_p2_cal_1p5_fa_wk', DEFAULT_THR_P2)), locked_trees_by_w={6: manifest.get('locked_trees_p1_6h', {}), 24: manifest.get('locked_trees_p2_24h', {})}, config_fingerprint=str(manifest.get('config_fingerprint', '')), model_name=str(manifest.get('model_name', 'Final_CORE_unweighted')))
