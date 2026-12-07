@@ -1,0 +1,5 @@
+pandas>=2.2,<3
+psycopg[binary]>=3.2,<4
+# Optional local SQL syntax validation:
+pglast>=7,<8
+PyYAML>=6,<7

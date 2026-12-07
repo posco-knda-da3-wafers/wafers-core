@@ -1,0 +1,11 @@
+# API 서버(Docker 이미지)에 설치되는 최소 의존성
+# - Jupyter/matplotlib 같은 분석용 패키지는 일부러 제외 (이미지 크기·빌드 시간·보안 노출면 축소)
+# - 루트 requirements.txt가 이 파일을 -r 로 불러오므로 버전은 여기 한 곳에서만 관리
+# - 이후 모델 추론/DB 연동에 필요한 패키지(pandas, scikit-learn, sqlalchemy 등)는 이 파일에 추가
+
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+
+# --- DB (PostgreSQL) ---
+sqlalchemy==2.1.9
+psycopg[binary]==3.3.9

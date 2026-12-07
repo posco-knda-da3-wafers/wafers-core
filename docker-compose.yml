@@ -1,0 +1,61 @@
+# 로컬 개발용 설정. 배포는 docker-compose.prod.yml 과 함께 사용:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+services:
+  api:
+    build: ./api
+    container_name: wafers-api
+    restart: unless-stopped
+    environment:
+      # 컨테이너 안에서 DB 주소는 localhost 가 아니라 서비스 이름 'db' (포트는 항상 5432)
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      # 개발용: 코드를 고치면 재빌드 없이 바로 반영
+      - ./api/app:/app/app
+    # 개발용: 코드 변경 시 자동 재시작(--reload). 배포용 설정은 나중에 분리
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16
+    container_name: wafers-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      # 내 PC에서만 접속 가능 (외부 노출 방지). 앞 번호가 내 PC 포트, 뒤 번호가 컨테이너 포트
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      # 관계 테이블 전체(tools, users, faults, maintenance_records): 데이터 디렉터리가 비어 있을 때 컨테이너 시작 시 자동 실행 (읽기 전용)
+      - ./db/sql/core.sql:/docker-entrypoint-initdb.d/001_core.sql:ro
+      # 예측 테이블: core(001) 다음에 실행(FK로 tools 필요). 파일명 번호가 실행 순서
+      - ./db/sql/predictions.sql:/docker-entrypoint-initdb.d/002_predictions.sql:ro
+      # COPY가 읽을 CSV (outputs/는 git 제외 → 로컬에 파일이 있어야 컨테이너가 정상 기동)
+      - ./outputs/db_export/predictions.csv:/seed/predictions.csv:ro
+      # 경보 테이블: predictions(002)의 phm_ts() 함수와 core(001)의 tools가 필요해 그 다음(003)에 실행
+      - ./db/sql/alarms.sql:/docker-entrypoint-initdb.d/003_alarms.sql:ro
+      # COPY가 읽을 경보 CSV (outputs/는 git 제외 → 로컬에 파일이 있어야 함)
+      - ./outputs/db_export/alarms.csv:/seed/alarms.csv:ro
+      # 경보 원인(SHAP) 테이블: alarms(003) 다음(004)에 실행. 값은 SQL 안에 있어 CSV 마운트 불필요
+      - ./db/sql/alarm_causes.sql:/docker-entrypoint-initdb.d/004_alarm_causes.sql:ro
+      # 설비별 경보 상태 테이블: tools(001), alarms(003) 이후(005)에 실행. 값은 SQL 안에 있음
+      - ./db/sql/alarm_state.sql:/docker-entrypoint-initdb.d/005_alarm_state.sql:ro
+      # 모델 정보 테이블(기준 확률 thr_p1/thr_p2 등): feature_subsystem_mapping이 FK로 참조하는 부모 테이블이라 먼저(006) 실행
+      - ./db/sql/models.sql:/docker-entrypoint-initdb.d/006_models.sql:ro
+      # models.sql 이 \set 으로 읽을 학습 산출물 manifest (outputs/는 git 제외 → 로컬에 파일이 있어야 함)
+      - ./outputs/models/final_ensemble_manifest.json:/seed/final_ensemble_manifest.json:ro
+      # 피처→설비 부위 매핑(참조 테이블): models(006)에 FK가 있어 그 다음(007)에 실행. 값은 SQL 안에 있음
+      - ./db/sql/feature_subsystem_mapping.sql:/docker-entrypoint-initdb.d/007_feature_subsystem_mapping.sql:ro
+    tmpfs:
+      # 데이터를 메모리에 두어 컨테이너가 다시 뜰 때마다 빈 DB로 시작 → core.sql이 매번 실행됨
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

@@ -1,0 +1,31 @@
+# 배포용 설정 (docker-compose.yml 위에 덮어씀)
+# 실행: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# - 코드 자동 반영(--reload, 코드 볼륨) 제거 → 이미지에 들어간 코드로 실행
+# - DB를 메모리(tmpfs) 대신 named volume(pgdata)에 저장 → 재시작해도 데이터 유지
+#   ※ initdb SQL은 볼륨이 비어 있을 때 한 번만 실행됨. 처음부터 다시 적재하려면 `down -v`
+# - 공유 네트워크 wafers-net 생성 → 대시보드(별도 레포) 컨테이너가 http://api:8000 으로 호출
+services:
+  api:
+    command: !override ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    volumes: !reset []
+    ports: !override
+      # API_BIND=127.0.0.1(기본): 서버 안에서만 접근 / 0.0.0.0: 외부 공개(테스트할 때만, 보안 그룹으로 내 IP 제한)
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
+    networks:
+      - default
+      - wafers-net
+
+  db:
+    # 메모리 DB 해제, 외부 포트 공개 안 함 (db는 default 네트워크에만 있어 api만 접근 가능)
+    tmpfs: !reset []
+    ports: !reset []
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
+
+networks:
+  wafers-net:
+    # 이름 고정: 대시보드 compose에서 external: true 로 참조
+    name: wafers-net

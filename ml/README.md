@@ -1,0 +1,69 @@
+# 이온밀 냉각계통 조기경보 ML (`ml/`)
+
+반도체 이온밀 식각장비 냉각계통(`pressure_low` + `leak`) 고장을 **6시간(P1) · 24시간(P2) 전**에 조기경보하고 원인을 진단하는 ML 패키지입니다.
+
+## 설치 (3단계)
+
+1. **패키지 설치**: 저장소 루트에서 `pip install -r requirements.txt`
+2. **모델 및 원천 데이터 압축해제** (`outputs/`, `ml/data/`는 `.gitignore` 대상):
+   - 팀 공유 드라이브의 `wafers_model_v1.zip` → `outputs/models/`
+   - 팀 공유 드라이브의 `interim_raw.zip` → `ml/data/interim/` (학습·평가·DB CSV 재생성 시 필요)
+   ```powershell
+   Expand-Archive -Path wafers_model_v1.zip -DestinationPath outputs/models -Force
+   Expand-Archive -Path interim_raw.zip -DestinationPath ml/data/interim -Force
+   ```
+3. **환경변수 (선택)**: 기본 경로(`outputs/models`, `outputs/models/preprocessors`) 외 다른 폴더를 쓸 때만 지정합니다.
+   ```powershell
+   $env:WAFERS_MODELS_DIR = "/path/to/models"
+   $env:WAFERS_PREPROCESSORS_DIR = "/path/to/models/preprocessors"
+   ```
+
+## 실행 순서 (`ml/scripts/`)
+
+저장소 루트(`wafers-core/`)에서 번호 순서대로 실행합니다. 각 스크립트 상단 주석과 `--help`에서 자세한 입력·출력 설명을 확인할 수 있고, 생성되는 모든 폴더·파일·컬럼 설명은 **[outputs/README.md](../outputs/README.md)**에 정리돼 있습니다.
+
+| 번호 | 스크립트 | 하는 일 | 입력 → 출력 |
+|---:|---|---|---|
+| 01 | `01_train.py` | 18모델 학습·임계값 보정, 전처리기 및 폴드 캐시 저장 | `ml/data/interim/` (또는 폴드 캐시) → `outputs/models/`, `outputs/fold_cache/` |
+| 02 | `02_evaluate.py` | 70~100% 테스트 성능·95% CI 평가 | `outputs/models/` + `outputs/fold_cache/` (없으면 `ml/data/interim/`에서 자동 산출·캐시) → 콘솔 표 / 선택 JSON |
+| 03 | `03_predict.py` | 배치 추론·경보 발령·TreeSHAP 원인진단 | `outputs/models/` + `outputs/fold_cache/` 또는 원천 1대 → `predictions.parquet`, `alarms.csv`, `alarm_causes.json` |
+| 04 | `04_export_for_db.py` | 테스트 구간 DB 백필용 CSV 4종 생성 | `outputs/models/` + `outputs/fold_cache/` (없으면 `ml/data/interim/`에서 자동 산출·캐시) → `outputs/db_export/*.csv` |
+
+```powershell
+# 01~04 전체 순서 실행 (이미 wafers_model_v1.zip을 outputs/models/에 풀었으면 01은 생략 가능)
+python ml/scripts/01_train.py
+python ml/scripts/02_evaluate.py --with-ci
+python ml/scripts/03_predict.py --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run
+python ml/scripts/04_export_for_db.py --out-dir outputs/db_export
+
+# (대안) 캐시 없이 장비 1대만 빠르게 추론 테스트할 때
+python ml/scripts/03_predict.py --raw-tool-parquet ml/data/interim/01M02.parquet --tool-id 01M02 `
+  --faults-parquet ml/data/interim/faults.parquet --out-dir outputs/inference_01M02
+```
+
+## 모델 요약
+
+- **입력 피처**: 총 **18피처** (고장 이력 8 + 10분 센서·PM 카운터 10, 폴드별 3개 전처리기 필수)
+- **모델 구조**: **LightGBM · XGBoost · CatBoost** × **3폴드** 무가중 로짓 가중 앙상블 (총 18개 네이티브 모델)
+- **임계값·성능** (70~100% 테스트, 전체 20대 통합 기준): `P1 0.180233` / `P2 0.273669` · **미탐 52건, 재현율 70.3%, 헛경보 1.07/주**
+
+## 라이브러리 모듈 (`ml/scripts/`)
+
+실행 스크립트와 실시간 API가 `import`해 쓰는 공용 모듈입니다.
+
+| 파일 | 역할 |
+|---|---|
+| `config.py` | 기본 경로·환경변수, 18피처 순서, 6개 설비 부위 매핑, 임계값 상수 |
+| `data.py` | 4초 원천 로드, 고장 병합·초발 태깅, 10분 격자, 72h purge 분할 |
+| `features.py` | 18피처 산출 및 폴드별 계층 강건 정규화·PM 기준선 JSON 직렬화 |
+| `model.py` | 무가중 3-GBDT 학습, 네이티브 저장·로드(XGB 트리 범위 강제), 앙상블 추론 |
+| `alarm.py` | P1/P2 운영 상태머신(`fresh` + 2연속 + 12h 쿨다운 + 승격) 및 고압 R2/R4 규칙 |
+| `explain.py` | 앙상블 근사 TreeSHAP 계산 및 6개 설비 부위·`alarm_causes` 변환 |
+| `evaluate.py` | 사건 4분류, 정밀도·재현율·F2·FA/wk, 장비 클러스터 95% CI 계산 |
+| `streaming.py` | 10분 단위 증분 추론·멱등성·24h 워밍업 차단·전역 `alarm_id` 스트리밍 워커 |
+
+## 상세 문서
+
+- [최종 모델 검토 보고서](docs/model_review_report.md)
+- [모델 아키텍처 다이어그램](docs/model_architecture.md)
+- [DB 연동 스키마·산출물 명세](docs/db_handoff_model.md)
