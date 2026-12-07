@@ -4,7 +4,7 @@
 
 [무슨 일을 하나요?]
 - 저장된 최종 모델(18피처, 18개 파일)로 20대 장비의 테스트 구간(70~100%)을 추론하고,
-  PostgreSQL DB(`db/sql/001_schema_plain.sql`)에 바로 적재할 수 있는 규격 CSV 4종을 만듭니다.
+  PostgreSQL DB(`db/sql/`의 predictions·alarms·alarm_causes·alarm_state 테이블)에 맞춘 규격 CSV 4종을 만듭니다.
 - `03_predict.py`와 달리 DB 스키마 제약(전역 `alarm_id`, `parent_alarm_id`, 그룹별 SHAP 순위,
   종료 시점 `alarm_state` 스냅샷)을 100% 맞춘 DB 백필 전용 출력을 생성합니다.
 
@@ -22,8 +22,9 @@
   4) `alarm_state_final.csv` — 테스트 종료 시점 20대별 쿨다운·카운터 스냅샷 (20행) → DB `alarm_state` 테이블용
 
 [다음 단계]
-- `db/README.md` 안내에 따라 `python -B db/load/backfill.py --source outputs/models --export-dir outputs/db_export --load`
-  명령으로 PostgreSQL에 적재합니다. (전체 산출물 설명: `outputs/README.md`)
+- `outputs/db_export/`에 `predictions.csv`·`alarms.csv`가 있으면 `docker compose up` 시
+  `db/sql/predictions.sql`·`alarms.sql`이 자동으로 적재합니다. (DB 초기화 순서: `db/README.md`,
+  전체 산출물 설명: `outputs/README.md`)
 """
 from __future__ import annotations
 
@@ -359,7 +360,7 @@ def export_test_for_db(
             "source_dispatch_id": did,
         })
 
-        # 18피처 개별 SHAP (그룹별 rank_in_group 및 001_schema.sql direction CHECK 정확 준수)
+        # 18피처 개별 SHAP (그룹별 rank_in_group 및 alarm_causes.direction risk/protective 규격 준수)
         items = []
         for fi, fname in enumerate(D0_FEATURES):
             grp, ss, kr_name, _ = FEATURE_MAP_18[fname]

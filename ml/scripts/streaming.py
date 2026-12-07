@@ -5,7 +5,7 @@ streaming.py
 폴드별(ref<=0.40/0.475/0.55) D0 18피처 산출 -> 3-GBDT 앙상블 추론 ->
 운영 경보 상태머신 -> 근사 TreeSHAP 원인진단까지 단일 호출로 처리하는 스트리밍 워커 API.
 
-핵심 안전장치 (DB `001_schema.sql` 정합 및 프로덕션 방어):
+핵심 안전장치 (DB `db/sql/` 스키마 정합 및 프로덕션 방어):
   - P1-1: 폴드별 3개 `FeaturePreprocessor`([0.40, 0.475, 0.55]) 필수 — 단일 전처리기 복제 금지.
   - P1-2: `t <= last_checkpoint_ts` 동일 시각 재입력·역순 시각을 진입부에서 skip(완전 멱등).
   - P2-1: 재시작 후 6h/24h 센서 이력(`warmup_raw_df`) 복원 전에는 발령 및 상태머신 전이 차단
@@ -249,7 +249,7 @@ class StreamingWorker:
         self._buffers: dict[str, _RollingEtchBuffer] = {}
 
     def _allocate_alarm_id(self) -> int:
-        """전역 고유 양의 정수 alarm_id를 발급한다 (`001_schema.sql` bigint PK 호환)."""
+        """전역 고유 양의 정수 alarm_id를 발급한다 (`db/sql/alarms.sql`의 `alarms.id` bigint PK 호환)."""
         if self._alarm_id_generator is not None:
             aid = int(self._alarm_id_generator())
         else:
