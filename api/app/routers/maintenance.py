@@ -3,7 +3,12 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas import MaintenanceLog, MaintenanceLogCreate, MaintenanceLogList
+from app.schemas import (
+    MaintenanceLog,
+    MaintenanceLogCreate,
+    MaintenanceLogList,
+    MaintenanceLogUpdate,
+)
 
 router = APIRouter(prefix="/api/maintenance-logs", tags=["maintenance"])
 
@@ -24,6 +29,15 @@ INSERT INTO maintenance_records
     (tool_id, alarm_id, author, content, log_type, logged_at, created_at, updated_at)
 VALUES
     (:tool_id, :alarm_id, :author, :content, :log_type, :logged_at, now(), now())
+RETURNING {LOG_COLUMNS}
+""")
+
+# 수정 가능한 4개 필드만 바꾸고 updated_at 을 지금 시각으로. tool_id·alarm_id·created_at 은 그대로
+UPDATE_SQL = text(f"""
+UPDATE maintenance_records
+SET logged_at = :logged_at, log_type = :log_type, content = :content, author = :author,
+    updated_at = now()
+WHERE id = :log_id
 RETURNING {LOG_COLUMNS}
 """)
 
@@ -68,4 +82,16 @@ def create_maintenance_log(payload: MaintenanceLogCreate, db: Session = Depends(
 
     row = db.execute(INSERT_SQL, payload.model_dump()).mappings().one()
     db.commit()  # get_db 는 자동 커밋하지 않는다
+    return row
+
+
+@router.put("/{log_id}", response_model=MaintenanceLog)
+def update_maintenance_log(
+    log_id: int, payload: MaintenanceLogUpdate, db: Session = Depends(get_db)
+):
+    row = db.execute(UPDATE_SQL, {**payload.model_dump(), "log_id": log_id}).mappings().first()
+    if row is None:
+        # 프론트가 판별하는 고정 에러 문자열 (스펙)
+        raise HTTPException(status_code=404, detail="log_missing")
+    db.commit()
     return row

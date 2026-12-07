@@ -237,15 +237,32 @@ class MaintenanceLog(BaseModel):
     updated_at: datetime | None
 
 
-class MaintenanceLogCreate(BaseModel):
-    """POST /api/maintenance-logs 요청 본문"""
+class MaintenanceLogUpdate(BaseModel):
+    """PUT /api/maintenance-logs/{log_id} 요청 본문 = 수정 가능한 필드 전체.
+    tool_id·alarm_id 는 수정 대상이 아니라서 정의하지 않는다 (본문에 와도 무시됨)."""
 
-    tool_id: str
-    alarm_id: int | None = None  # 연결 경보. 자발 점검이면 생략/null
     logged_at: datetime  # 실제 현장 작업 시각 (시간대 포함 ISO 문자열)
     log_type: Literal["depart", "arrive", "inspect", "done", "other"]
     content: str = Field(min_length=1)
     author: str = Field(min_length=1)  # 대시보드 서버가 로그인 세션에서 주입
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "logged_at": "2026-12-03T20:45:00+09:00",
+                "log_type": "other",
+                "content": "대상: 냉각 유량 조절기 / 방법: 조치 후 유량 표시 추이를 확인 / 결과: 재점검 내용 기록.",
+                "author": "설비 책임자",
+            }
+        }
+    )
+
+
+class MaintenanceLogCreate(MaintenanceLogUpdate):
+    """POST /api/maintenance-logs 요청 본문 = 수정 필드 + 대상 설비·경보"""
+
+    tool_id: str
+    alarm_id: int | None = None  # 연결 경보. 자발 점검이면 생략/null
 
     model_config = ConfigDict(
         json_schema_extra={
