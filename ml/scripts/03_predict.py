@@ -188,7 +188,7 @@ def main() -> None:
     st_out = sm.run_batch(base_df, preds["p1_prob"], preds["p2_prob"], is_fresh=is_fr)
     disp_df = st_out["dispatches_df"].copy()
     if len(disp_df) > 0:
-        # 001_schema.sql bigint PK 호환 전역 1-based alarm_id 부여
+        # db/sql/alarms.sql bigint PK(alarms.id) 호환 전역 1-based alarm_id 부여
         disp_df.insert(0, "alarm_id", np.arange(1, len(disp_df) + 1, dtype=np.int64))
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
