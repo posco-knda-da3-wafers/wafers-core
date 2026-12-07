@@ -1,5 +1,5 @@
 -- 모델 정보 테이블 + 적재. 학습 산출물 outputs/models/final_ensemble_manifest.json 을 그대로 읽어 넣는다.
--- 다른 테이블과 FK 가 없어 실행 순서 제약은 없지만, 파일 번호는 마지막(006)으로 둔다.
+-- feature_subsystem_mapping(007)이 model_version 으로 이 테이블을 FK 참조하는 부모 테이블이라, 그보다 먼저(006) 실행되어야 한다.
 -- BEGIN~COMMIT으로 묶어 하나라도 실패하면 전부 취소된다.
 BEGIN;
 
