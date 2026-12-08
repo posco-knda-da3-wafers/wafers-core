@@ -14,7 +14,7 @@ CREATE TABLE alarms (
   active_until_ts       timestamptz GENERATED ALWAYS AS (phm_ts(active_until_sec)) STORED,          -- active_until_sec에서 자동 계산
   alarm_domain          text             NOT NULL,
   alarm_tier            text             NOT NULL,    -- CSV의 tier 컬럼
-  is_escalation         boolean          NOT NULL,
+  is_escalation         boolean          NOT NULL DEFAULT false,  -- 고압 규칙 경보처럼 값이 없으면 false
   parent_id       bigint           REFERENCES alarms(id),  -- 승격(escalation) 경보의 부모 경보. 자기 참조
   alarm_prob            double precision,
   threshold_used        double precision,

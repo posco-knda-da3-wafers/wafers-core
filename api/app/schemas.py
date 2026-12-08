@@ -30,7 +30,7 @@ class ActiveAlarm(BaseModel):
     """설비에 as_of 시점 활성인 대표 경보 1건 (P1 우선, 같은 등급이면 최신 발령)"""
 
     alarm_id: int
-    alarm_tier: str  # P1_new / P2_new / P1_escalation
+    alarm_tier: str  # P1_new / P2_new / P1_escalation / PRESSURE_HIGH_R2 / PRESSURE_HIGH_R4
     alarm_prob: float | None  # 발령 시점 확률
     fired_ts: datetime
     active_until: datetime
@@ -100,7 +100,7 @@ class AlarmInfo(BaseModel):
 
     alarm_id: int
     tool_id: str
-    alarm_tier: str  # P1_new / P2_new / P1_escalation
+    alarm_tier: str  # P1_new / P2_new / P1_escalation / PRESSURE_HIGH_R2 / PRESSURE_HIGH_R4
     alarm_prob: float | None  # 발령 당시 확률
     threshold_used: float | None  # 당시 적용 기준 확률
     fired_ts: datetime
