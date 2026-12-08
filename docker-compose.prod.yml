@@ -7,7 +7,17 @@
 services:
   api:
     command: !override ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-    volumes: !reset []
+    environment:
+      # MLOps 파일 레지스트리 조회 경로
+      MLOPS_PACKAGE_DIR: /app/ml
+      MLOPS_STATE_DIR: /app/mlops_state
+      # 모델 전환(POST) 허용 여부·토큰: EC2 .env 에서 읽음. 미설정 시 false → POST 는 403 차단
+      MLOPS_CONTROL_ENABLED: ${MLOPS_CONTROL_ENABLED:-false}
+      MLOPS_CONTROL_TOKEN: ${MLOPS_CONTROL_TOKEN:-}
+    volumes: !override
+      # 개발용 ./api/app 바인드 제거 유지 + MLOps 패키지(:ro) 및 상태 스냅샷(조회 시 .registry.lock 생성 필요)만 마운트
+      - ./ml:/app/ml:ro
+      - ./outputs/mlops_state:/app/mlops_state
     ports: !override
       # API_BIND=127.0.0.1(기본): 서버 안에서만 접근 / 0.0.0.0: 외부 공개(테스트할 때만, 보안 그룹으로 내 IP 제한)
       - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
