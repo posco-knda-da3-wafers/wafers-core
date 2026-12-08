@@ -105,7 +105,7 @@ def evaluate_active_interval_track(
     frame: pd.DataFrame,
     scores: np.ndarray | None,
     state_out: dict,
-    window_hours: int = 24,
+    window_hours: int = 12,
     subset_name: str = "all_20_tools",
     track_name: str = "P1_OR_P2",
     thr_desc: str = "",

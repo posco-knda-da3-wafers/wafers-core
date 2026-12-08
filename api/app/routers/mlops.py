@@ -99,7 +99,7 @@ def gate_for(report, version):
              and all(v is True for v in gate["checks"].values()))
     if valid:
         try:
-            cap = min(float(os.environ.get("MLOPS_FA_CAP", "1.5")), float(gate.get("fa_cap", 1.5)))
+            cap = min(float(os.environ.get("MLOPS_FA_CAP", "2.0")), float(gate.get("fa_cap", 1.5)))
             candidate = report["shadow"][version]
             rebuilt = promotion_gate(report["shadow"]["v1.0"]["metrics"], candidate["metrics"], candidate["integrity"], cap)
             valid = math.isfinite(cap) and cap > 0 and rebuilt["verdict"] == "promote" and rebuilt["checks"] == gate["checks"]

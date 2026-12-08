@@ -153,6 +153,7 @@ class PostgresStorageAdapter(StorageAdapter):
         c = record["config"]
         if len(c["features"]) != 18:
             raise ValueError("The core registry schema requires exactly 18 features")
+        windows = sorted(c["family_weights"], key=int)
         return {
             "model_version": record["model_version"], "model_name": c["model_name"],
             "config_fingerprint": record["config_fingerprint"], "features_json": c["features"],
@@ -160,8 +161,8 @@ class PostgresStorageAdapter(StorageAdapter):
             "thr_p1": c["thresholds"][0], "thr_p2": c["thresholds"][1],
             "operating_point_preset": "integrated_operational", "debounce_steps": c["alarm"]["debounce_steps"],
             "cooldown_hours": c["alarm"]["cooldown_hours"], "p1_escalation_enabled": c["alarm"]["escalation"],
-            "fold_weights_json": c["fold_weights"], "fam_weights_p1_json": c["family_weights"]["6"],
-            "fam_weights_p2_json": c["family_weights"]["24"], "locked_trees_json": c["locked_trees"],
+            "fold_weights_json": c["fold_weights"], "fam_weights_p1_json": c["family_weights"][windows[0]],
+            "fam_weights_p2_json": c["family_weights"][windows[1]], "locked_trees_json": c["locked_trees"],
             "split_spec_json": c["split_spec"], "stage2_status": "disabled",
             "pressure_high_rules_json": [], "artifact_uri": record["artifact_uri"], "is_active": bool(is_active),
         }

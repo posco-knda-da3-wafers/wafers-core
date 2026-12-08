@@ -4,10 +4,10 @@
 
 [무슨 일을 하나요?]
 - 20대 장비의 4초 원천 센서 데이터에서 최종 18개 피처(고장 이력 8 + 10분 센서·PM 10)를 만들고,
-  LightGBM · XGBoost · CatBoost × 3폴드(6h 긴급 9개 + 24h 예방 9개 = 총 18개 모델)를 학습합니다.
-- 학습에 쓰지 않은 보정 구간(55~70%)에서 헛경보 목표(예방 주 1.5회)에 맞는 경보 임계값을 확정합니다.
-- 이미 팀 공유 드라이브의 `wafers_model_v1.zip`을 `outputs/models/`에 풀었다면 이 단계는 건너뛰고
-  `02_evaluate.py`부터 바로 실행해도 됩니다.
+  LightGBM · XGBoost · CatBoost × 3폴드(3h 긴급 9개 + 12h 예방 9개 = 총 18개 모델)를 학습합니다.
+- 학습에 쓰지 않은 보정 구간(55~70%)에서 오경보 목표(예방 주 2회)에 맞는 경보 임계값을 확정합니다.
+- 기존 6h/24h 동결 모델은 `outputs/models/`에 유지합니다. 구형 모델을 평가할 때는
+  `02_evaluate.py --models-dir outputs/models`로 저장 경로를 명시합니다.
 
 [실행 전 준비]
 - `ml/data/interim/` 폴더에 장비 parquet 20개 + `faults.parquet` + `manifest.json`
@@ -21,8 +21,8 @@
   python ml/scripts/01_train.py --fold-cache-dir outputs/fold_cache --evaluate
 
 [어디에 무엇이 저장되나요?]
-  1) `outputs/models/` (기본 `--out-dir`)
-     - `p1_6h_*.{txt,json,cbm}` (9개), `p2_24h_*.{txt,json,cbm}` (9개): 학습 완료 모델 18개
+  1) `outputs/models_3h12h/` (기본 `--out-dir`, 기존 동결 폴더와 분리)
+     - `p1_3h_*.{txt,json,cbm}` (9개), `p2_12h_*.{txt,json,cbm}` (9개): 학습 완료 모델 18개
      - `final_ensemble_manifest.json`: 가중치 · 임계값 · 피처 순서 · 트리 수 설정 파일
      - `preprocessors/preprocessor_fold{1,2,3}_ref{0.400,0.475,0.550}.json`: 폴드별 정규화·PM 기준선
   2) `outputs/fold_cache/` (기본 `--save-fold-cache-dir`, 생략하려면 `--no-save-fold-cache`)
@@ -54,6 +54,8 @@ from config import (
     FOLD_CACHE_DIR,
     FOLD_WEIGHTS,
     HOURS_COOL,
+    P1_WINDOW_HOURS,
+    P2_WINDOW_HOURS,
     INTERIM_DIR,
     LF_FOLDS,
     RANDOM_SEED,
@@ -147,12 +149,12 @@ def train_d0_ensemble(
     tune_df = pd.concat(tune_dfs, ignore_index=True)
     X_cal = [df[fcols].to_numpy(dtype=np.float32) for df in cal_dfs]
 
-    models_by_w = {6: {f: [] for f in FAMILIES}, 24: {f: [] for f in FAMILIES}}
+    models_by_w = {w: {f: [] for f in FAMILIES} for w in (P1_WINDOW_HOURS, P2_WINDOW_HOURS)}
     fam_weights_by_w = {}
     locked_trees_by_w = {}
     cal_ens_probs = {}
 
-    for w_h in (6, 24):
+    for w_h in (P1_WINDOW_HOURS, P2_WINDOW_HOURS):
         t0 = time.time()
         tune_preds = {fam: [] for fam in FAMILIES}
         cal_preds = {fam: [] for fam in FAMILIES}
@@ -197,10 +199,10 @@ def train_d0_ensemble(
 
     # 55~70% 미노출 보정 구간에서 운영 일치 FA/wk 임계값 산출
     op_fa = OperationalFAEvaluator(cal_dfs[-1], hours_col=HOURS_COOL)
-    thr_p1 = op_fa.threshold_for_fa_week(cal_ens_probs[6], cal_fa_p1)
-    thr_p2 = op_fa.threshold_for_fa_week(cal_ens_probs[24], cal_fa_p2)
-    _, cal_fa1 = op_fa.count_fa_episodes_operational(cal_ens_probs[6], thr_p1)
-    _, cal_fa2 = op_fa.count_fa_episodes_operational(cal_ens_probs[24], thr_p2)
+    thr_p1 = op_fa.threshold_for_fa_week(cal_ens_probs[P1_WINDOW_HOURS], cal_fa_p1)
+    thr_p2 = op_fa.threshold_for_fa_week(cal_ens_probs[P2_WINDOW_HOURS], cal_fa_p2)
+    _, cal_fa1 = op_fa.count_fa_episodes_operational(cal_ens_probs[P1_WINDOW_HOURS], thr_p1)
+    _, cal_fa2 = op_fa.count_fa_episodes_operational(cal_ens_probs[P2_WINDOW_HOURS], thr_p2)
     print(f"  [임계값 보정 55~70%] P1>={thr_p1:.6f} (cal FA={cal_fa1:.2f}) | P2>={thr_p2:.6f} (cal FA={cal_fa2:.2f})")
 
     ens = D0EnsembleModel(
@@ -259,7 +261,7 @@ def main() -> None:
             ("excl_03M02", base_df["tool"].astype(str).to_numpy() != EXCLUDED_TOOL),
         ]:
             summ, _ = evaluate_active_interval_track(
-                base_df, None, st_comb, window_hours=24, subset_name=sub_name,
+                base_df, None, st_comb, window_hours=P2_WINDOW_HOURS, subset_name=sub_name,
                 track_name="P1_OR_P2", tool_filter_mask=tmask,
             )
             print(

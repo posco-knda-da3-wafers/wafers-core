@@ -768,7 +768,7 @@ class StreamingWorker:
         shap_detail: dict | None = None
 
         if alarm_ev is not None:
-            w_h = 6 if alarm_ev.is_p1 else 24
+            w_h = self.ensemble.horizons[0] if alarm_ev.is_p1 else self.ensemble.horizons[1]
             ens_l = p1_logit if alarm_ev.is_p1 else p2_logit
             if self.compute_shap_on_alarm:
                 shap_detail = self.explainer.explain_rows(
@@ -788,7 +788,7 @@ class StreamingWorker:
                 "parent_alarm_id": alarm_ev.parent_alarm_id,
                 "alarm_prob": alarm_ev.p1_prob if alarm_ev.is_p1 else alarm_ev.p2_prob,
                 "threshold_used": alarm_ev.threshold_used,
-                "shap_model_track": "P1_6h" if alarm_ev.is_p1 else "P2_24h",
+                "shap_model_track": f"P1_{self.ensemble.horizons[0]}h" if alarm_ev.is_p1 else f"P2_{self.ensemble.horizons[1]}h",
                 "base_logit": shap_detail["shap_summary"]["base_logit"] if shap_detail else None,
                 "history_abs_share_pct": shap_detail["shap_summary"]["history_abs_share_pct"] if shap_detail else None,
                 "sensor_abs_share_pct": shap_detail["shap_summary"]["sensor_abs_share_pct"] if shap_detail else None,

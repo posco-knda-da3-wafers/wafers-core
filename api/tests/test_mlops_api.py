@@ -18,6 +18,23 @@ from mlops.gate import promotion_gate
 import run_mlops_bridge as bridge
 
 
+@pytest.mark.parametrize("cap,fa", [(1.5, 1.0), (2.0, 1.68)])
+def test_gate_revalidation_supports_both_operating_budgets(monkeypatch, cap, fa):
+    """저장된 구형 예산은 유지하고 새 예산도 검증한다. 더 엄격한 환경 설정은 우선한다."""
+    monkeypatch.syspath_prepend(str(ROOT / "api"))
+    from app.routers.mlops import gate_for
+    monkeypatch.delenv("MLOPS_FA_CAP", raising=False)
+    metrics = {s: {"event_coverage_rate": .73, "f2": .56, "fa_per_tool_week": fa}
+               for s in ("20_tools", "19_tools")}
+    integrity = {"input": True, "probabilities": True, "determinism": True, "state_machine": True}
+    candidate = {"metrics": metrics, "integrity": integrity,
+                 "gate": promotion_gate(metrics, metrics, integrity, fa_cap=cap)}
+    report = {"shadow": {"v1.0": {"metrics": metrics}, "candidate": candidate}}
+    assert gate_for(report, "candidate")[1]
+    monkeypatch.setenv("MLOPS_FA_CAP", "0.5")
+    assert not gate_for(report, "candidate")[1]
+
+
 @pytest.fixture(scope="session")
 def source_state(tmp_path_factory):
     value = os.environ.get("MLOPS_TEST_SOURCE_STATE")

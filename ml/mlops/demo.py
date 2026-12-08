@@ -44,7 +44,7 @@ def parser(description):
     p.add_argument("--models-dir", type=Path, default=os.environ.get("MLOPS_MODELS_DIR"), required=not bool(os.environ.get("MLOPS_MODELS_DIR")))
     p.add_argument("--data-dir", type=Path, default=os.environ.get("MLOPS_DATA_DIR"), required=not bool(os.environ.get("MLOPS_DATA_DIR")))
     p.add_argument("--state-dir", type=Path, default=Path(os.environ.get("MLOPS_STATE_DIR", "demo_runs")))
-    p.add_argument("--fa-cap", type=float, default=1.5)
+    p.add_argument("--fa-cap", type=float, default=2.0)
     p.add_argument("--protect-dir", type=Path, action="append", default=[])
     p.add_argument("--resume", action="store_true", help="Resume only a prepared, pre-calibration interrupted run; never reopen a completed future evaluation")
     p.add_argument("--finalize-only", action="store_true", help="Rebuild reports from completed frozen evaluation evidence; never fit or retune")
@@ -117,7 +117,7 @@ def operations(args):
         raise ValueError("Input gate holds the experiment; active version remains unchanged")
     preds = predict(active, folds)
     initial = bundle_config(active)["thresholds"]
-    metrics, state, _ = evaluate(folds[0], preds, initial)
+    metrics, state, _ = evaluate(folds[0], preds, initial, window_hours=max(map(int, bundle_config(active)["family_weights"])))
     reference = read_cached_folds(args.state_dir, "active_ops", args.data_dir, .55, .70)
     # Monitor sensor-derived features, using the same persisted active normalizers.
     ref = make_reference(reference[0], list(CORE_SENSOR_FEATURES))
@@ -206,7 +206,7 @@ def shadow(args):
         repeated = preds if name == "recal" else predict(bundle, [f.iloc[:200].copy() for f in folds])
         determinism = True if name == "recal" else all(np.array_equal(preds[k][:200], repeated[k]) for k in preds)
         thresholds = bundle_config(bundle)["thresholds"]
-        metrics, state, events = evaluate(folds[0], preds, thresholds)
+        metrics, state, events = evaluate(folds[0], preds, thresholds, window_hours=max(map(int, bundle_config(bundle)["family_weights"])))
         # Full stream incremental/batch equality, including gaps and escalations.
         state_ok = state_machine_equivalence(folds[0], preds, thresholds)
         integrity = {"input": q["decision"] == "pass", "probabilities": all(np.isfinite(v).all() for v in preds.values()),
@@ -278,7 +278,7 @@ def summary(report):
     lines += ["", f"운영 모니터 상태: {report['drift']['status']}. 승격 판단: {report['decision']['gate_verdict']}.",
               f"롤백 훈련: {report['decision']['rollback_drill']}. 최종 활성 버전: {report['decision']['active_after_rollback_drill']}.",
               "", "학습은 60/67.5/75% 확장 창, 보정은 75~80%에서만 수행했고 각 경계에 72시간 제거 구간을 적용했습니다. 트리 수와 앙상블 가중치는 기존 운영 설정으로 고정했습니다.",
-              "", "80% 경계 직전 72시간은 라벨 확정 대기 구간입니다. 마지막 24시간은 관측 종료로 인해 평가 체크포인트에서 제외합니다. 고압 규칙은 별도 영역이며 본 승격 평가는 냉각손실 통합 경보입니다.",
+              "", "80% 경계 직전 72시간은 라벨 확정 대기 구간입니다. 관측 종료 직전의 모델별 예측 구간은 평가 체크포인트에서 제외합니다. 고압 규칙은 별도 영역이며 본 승격 평가는 냉각손실 통합 경보입니다.",
               "", "섀도 경보는 외부 발송 없이 버전별 CSV에만 기록했습니다. DB 어댑터는 명시적 연결 대기 골격이며 실제 저장은 파일 어댑터가 담당합니다.",
               "", "로컬 감사 로그는 추가 기록과 해시 체인으로 변경을 탐지합니다. 운영 적용 시 접근 권한과 외부 로그 보관을 함께 구성해야 합니다."]
     if report.get("threshold_recalibration_noop"):
@@ -365,7 +365,7 @@ def run(args):
         preserved = snapshot(roots)
         store.write_json("source_preservation_before.json", preserved)
     prereg = {"train_fold_end": [.60, .675, .75], "calibration": [.75, .80], "operations": [.70, .80], "future": [.80, 1.],
-              "purge_hours": 72, "families": ["lgb", "xgb", "cat"], "horizons_hours": [6, 24], "features": list(CORE_FEATURES),
+              "purge_hours": 72, "families": ["lgb", "xgb", "cat"], "horizons_hours": sorted(map(int, bundle_config(args.models_dir)["family_weights"])), "features": list(CORE_FEATURES),
               "hp_policy": "Production tree counts, weights and strong regularization frozen; no holdout search", "threshold_policy": "43 pre-fixed common logit shifts plus disabled endpoint; maximize budget utilization under cap", "fa_cap": args.fa_cap,
               "promotion_priority": ["v1.1", "v1.0-recal"], "fixed_offline_benchmark": {"range": [.70, 1.], "recall": .703, "f2": .629, "fa_per_week": 1.07}}
     store.write_json("preregistration.json", prereg)
