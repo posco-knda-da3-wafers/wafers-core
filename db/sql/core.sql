@@ -27,7 +27,7 @@ CREATE TABLE users (
   employee_number varchar(12)  NOT NULL UNIQUE,
   department      varchar(30)  NOT NULL,
   position        varchar(30)  NOT NULL,
-  entity_status   varchar      NOT NULL
+  entity_status   text NOT NULL -- ACTIVE / DELETED
 );
 
 -- 고장 이력 테이블
