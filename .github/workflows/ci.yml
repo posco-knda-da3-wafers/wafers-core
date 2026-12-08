@@ -3,6 +3,8 @@
 # 검증 단계를 모두 이 job 에 두는 이유: required check 이름("build")을 바꾸지 않고 전부 머지 조건에 포함
 # ※ paths 필터를 넣지 않는 이유: required check 가 skip 되면 PR 이 머지 불가 상태로 멈춤
 name: CI
+# Actions 목록에서 PR 방향(출발 → 대상)이 보이도록 표시. job 이름(build)은 그대로라 required check 영향 없음
+run-name: "CI: ${{ github.head_ref }} → ${{ github.base_ref }} (#${{ github.event.pull_request.number }})"
 
 on:
   pull_request:
