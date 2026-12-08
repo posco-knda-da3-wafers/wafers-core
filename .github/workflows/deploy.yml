@@ -4,6 +4,8 @@
 # 필요한 Secrets: EC2_HOST, EC2_USER, EC2_SSH_KEY, APP_DIR
 # ※ .env 와 outputs/(시드 CSV, manifest)는 git 에 없으므로 EC2 에 미리 둬야 함 (git reset 으로 지워지지 않음)
 name: Deploy
+# Actions 목록에서 머지 배포/수동 실행과 배포 커밋이 바로 보이도록 표시
+run-name: "Deploy ${{ github.ref_name }} (${{ github.event_name == 'workflow_dispatch' && '수동 실행' || '머지' }}) @ ${{ github.sha }}"
 
 on:
   push:
