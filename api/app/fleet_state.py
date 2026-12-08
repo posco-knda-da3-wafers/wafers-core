@@ -12,6 +12,10 @@ from sqlalchemy.orm import Session
 
 P1_TIERS = ("P1_new", "P1_escalation")
 P2_TIERS = ("P2_new",)
+RULE_TIERS = ("PRESSURE_HIGH_R2", "PRESSURE_HIGH_R4")  # 고압 규칙 경보 (12h 쿨다운)
+
+# alarms.alarm_domain → ToolState.fault (스키마 Literal 값)
+DOMAIN_TO_FAULT = {"cooling_loss": "cooling_loss", "pressure_high_rule": "pressure_high"}
 
 
 def resolve_as_of(db: Session, replay_minutes: int | None) -> tuple[int, int]:
@@ -37,7 +41,8 @@ def resolve_as_of(db: Session, replay_minutes: int | None) -> tuple[int, int]:
 
 
 # 설비 20대 각각: as_of 이하 최신 예측 1행 + as_of 에 활성인 대표 경보 1건 + 직전 24시간 경보 수.
-# 대표 경보는 P1 계열을 먼저, 같은 등급이면 가장 최근 발령을 고른다 (status=priority 와 경보 등급이 어긋나지 않도록).
+# 대표 경보는 P1 → P2 → 고압 규칙 경보 순, 같은 등급이면 가장 최근 발령을 고른다
+# (status 와 경보 등급이 어긋나지 않고, 늦게 난 규칙 경보가 P2 를 가리지 않도록).
 # tools 기준 LEFT JOIN 이라 예측이 없는 설비도 한 행으로 나온다.
 TOOL_STATES_SQL = text("""
 WITH latest AS (
@@ -54,7 +59,9 @@ active AS (
     FROM alarms
     WHERE fired_sec <= :as_of AND active_until_sec > :as_of
     ORDER BY tool_id,
-             (alarm_tier IN ('P1_new', 'P1_escalation')) DESC,
+             CASE WHEN alarm_tier IN ('P1_new', 'P1_escalation') THEN 0
+                  WHEN alarm_tier = 'P2_new' THEN 1
+                  ELSE 2 END,
              fired_sec DESC
 ),
 recent AS (
@@ -84,7 +91,12 @@ def classify(row: Any) -> str:
         return "hold"
     if row.alarm_tier in P1_TIERS:
         return "priority"
-    if row.alarm_tier in P2_TIERS or row.r2_triggered or row.r4_triggered:
+    if (
+        row.alarm_tier in P2_TIERS
+        or row.alarm_tier in RULE_TIERS
+        or row.r2_triggered
+        or row.r4_triggered
+    ):
         return "watch"
     return "normal"
 
@@ -97,8 +109,8 @@ def fetch_tool_states(db: Session, as_of: int) -> list[dict]:
         hidden = status == "hold"  # 보류면 예측 확률을 숨긴다
 
         if status in ("priority", "watch"):
-            # 활성 경보가 있으면 그 도메인, 없으면 R2/R4 고압 규칙
-            fault = row.alarm_domain or "pressure_high"
+            # 활성 경보가 있으면 그 도메인(스키마 값으로 변환), 없으면 R2/R4 고압 규칙
+            fault = DOMAIN_TO_FAULT.get(row.alarm_domain, "pressure_high")
         else:
             fault = None
 

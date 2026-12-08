@@ -29,6 +29,21 @@
 | 03 | `03_predict.py` | 배치 추론·경보 발령·TreeSHAP 원인진단 | `outputs/models/` + `outputs/fold_cache/` 또는 원천 1대 → `predictions.parquet`, `alarms.csv`, `alarm_causes.json` |
 | 04 | `04_export_for_db.py` | 테스트 구간 DB 백필용 CSV 4종 생성 | `outputs/models/` + `outputs/fold_cache/` (없으면 `ml/data/interim/`에서 자동 산출·캐시) → `outputs/db_export/*.csv` |
 
+### 경량 MLOps 실행 스크립트 (`ml/scripts/`)
+
+로컬 파일 레지스트리 기반 드리프트 감시·재학습 게이트·1클릭 롤백·API/대시보드 연동 시연용입니다. 자세한 정책·실측은 **[ml/mlops/README.md](mlops/README.md)** 를 참고하세요.
+
+| 번호/구분 | 스크립트 | 하는 일 |
+|---|---|---|
+| 05 | `05_monitor_drift.py` | 운영 구간 센서 PSI·주간 FA·입력 품질 드리프트 감시 |
+| 06 | `06_retrain_and_gate.py` | 확장 재학습 → 동결 → 섀도 평가 → 4대 승격 게이트 판정·롤백 훈련 |
+| 07 | `07_shadow_eval.py` | 동결 후보 모델 무발송 섀도 평가 및 승격 게이트 검증 |
+| 데모 | `run_rolling_demo.py` | 70~80% 누적 운영 → 80~100% 미래 평가 전체 분기 시뮬레이션 실행 |
+| 복구 | `rollback.py` | 직전 활성 버전 1명령 롤백 및 SHA-256 무결성 확인 |
+| 검증 | `verify_run.py` | 학습·보정 없이 저장된 실증 산출물·해시체인 독립 재검증 |
+| 브리지 | `run_mlops_bridge.py` | 파일 레지스트리 기반 API 3종 ↔ 대시보드 로컬 연동 기동 및 HTTP 스모크 테스트 |
+| MLflow | `sync_mlflow.py` | *(선택)* 실증 결과를 읽기 전용으로 로컬 MLflow UI(`outputs/mlflow/`)에 미러링 |
+
 ```powershell
 # 01~04 전체 순서 실행 (이미 wafers_model_v1.zip을 outputs/models/에 풀었으면 01은 생략 가능)
 python ml/scripts/01_train.py
@@ -45,7 +60,7 @@ python ml/scripts/03_predict.py --raw-tool-parquet ml/data/interim/01M02.parquet
 
 - **입력 피처**: 총 **18피처** (고장 이력 8 + 10분 센서·PM 카운터 10, 폴드별 3개 전처리기 필수)
 - **모델 구조**: **LightGBM · XGBoost · CatBoost** × **3폴드** 무가중 로짓 가중 앙상블 (총 18개 네이티브 모델)
-- **임계값·성능** (70~100% 테스트, 전체 20대 통합 기준): `P1 0.180233` / `P2 0.273669` · **미탐 52건, 재현율 70.3%, 헛경보 1.07/주**
+- **임계값·성능** (70~100% 테스트, 전체 20대 통합 기준): `P1 0.180233` / `P2 0.273669` · **미탐 52건, 재현율 70.3%, 오경보 1.07/주**
 
 ## 라이브러리 모듈 (`ml/scripts/`)
 
@@ -64,6 +79,7 @@ python ml/scripts/03_predict.py --raw-tool-parquet ml/data/interim/01M02.parquet
 
 ## 상세 문서
 
+- [경량 MLOps Level-1 안내](mlops/README.md)
 - [최종 모델 검토 보고서](docs/model_review_report.md)
 - [모델 아키텍처 다이어그램](docs/model_architecture.md)
 - [DB 연동 스키마·산출물 명세](docs/db_handoff_model.md)

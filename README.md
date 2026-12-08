@@ -4,6 +4,8 @@ ML, API
 > 처음 시작한다면 **[개발 환경 세팅 매뉴얼](docs/SETUP.md)** (clone → 가상환경 → Docker → API 테스트)을 따라 하세요.
 >
 > EC2 자동 배포(GitHub Actions)는 **[CI/CD 문서](docs/CICD.md)** 를 참고하세요.
+>
+> ML 학습·추론과 경량 MLOps 프로토타입 실행은 **[ML 안내](ml/README.md)** · **[MLOps 안내](ml/mlops/README.md)** 를 참고하세요.
 
 ## Conda 환경 세팅
 `wafers-core` 폴더에서 아래 명령어를 실행합니다. (Windows는 Anaconda Prompt 사용)

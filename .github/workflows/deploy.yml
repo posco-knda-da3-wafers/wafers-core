@@ -1,5 +1,6 @@
 # EC2 배포: main 에 API/DB/compose 관련 변경이 들어오면 자동 실행, 또는 Actions 탭에서 수동 실행
 # 동작: SSH 접속 → 실행한 커밋으로 코드 갱신 → compose up -d --build → /health/db 확인 → 실패 시 이전 커밋으로 롤백
+#       롤백 후에도 /health/db 를 다시 확인하고, reset_db 배포가 실패하면 배포 전 백업을 자동 복구한다
 # 필요한 Secrets: EC2_HOST, EC2_USER, EC2_SSH_KEY, APP_DIR
 # ※ .env 와 outputs/(시드 CSV, manifest)는 git 에 없으므로 EC2 에 미리 둬야 함 (git reset 으로 지워지지 않음)
 name: Deploy
@@ -73,16 +74,41 @@ jobs:
             git reset --hard "$DEPLOY_SHA"
             echo "배포: $PREV → $DEPLOY_SHA"
 
+            PORT=$(grep -E '^API_PORT=' .env | cut -d= -f2 | tr -d '\r')
+            PORT=${PORT:-8000}
+
+            # API 가 DB 까지 정상인지 확인: 인자 = 시도 횟수(3초 간격). 배포와 롤백에서 함께 사용
+            wait_healthy() {
+              for i in $(seq 1 "$1"); do
+                if curl -fsS "http://127.0.0.1:$PORT/health/db"; then echo; return 0; fi
+                sleep 3
+              done
+              return 1
+            }
+
+            # DB 가 init SQL 까지 끝냈는지 확인: postgres 이미지는 init 중에는 유닉스 소켓만 열고
+            # TCP 는 init 이 끝난 뒤에 열므로 -h 127.0.0.1 로 확인 (compose healthcheck 는 소켓이라 init 중에도 통과함)
+            wait_db_ready() {
+              for i in $(seq 1 60); do
+                if $COMPOSE exec -T db sh -c 'pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; then return 0; fi
+                sleep 3
+              done
+              return 1
+            }
+
             # (선택) DB 재초기화: 백업 → 볼륨 삭제. initdb SQL 은 빈 볼륨에서만 실행되므로 필요
+            # --clean --if-exists: 복구 시 init SQL 이 만든 테이블을 지우고 다시 만들어 백업 시점 그대로 되돌린다
             ATTEMPTS=20
+            BACKUP=""
             if [ "$RESET_DB" = "true" ]; then
               BACKUP_DIR="$APP_DIR/../wafers-backups"
               mkdir -p "$BACKUP_DIR"
               BACKUP="$BACKUP_DIR/$(date +%Y%m%d-%H%M%S).sql"
-              if $COMPOSE exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$BACKUP"; then
+              if $COMPOSE exec -T db sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$BACKUP"; then
                 echo "백업 완료: $BACKUP"
               else
                 rm -f "$BACKUP"
+                BACKUP=""
                 echo "백업 생략 (DB 컨테이너가 실행 중이 아님)"
               fi
               $COMPOSE down -v
@@ -92,21 +118,41 @@ jobs:
             # 빌드/기동 실패와 헬스체크 실패 모두 롤백으로 처리하기 위해 여기부터 set -e 해제
             set +e
             OK=""
-            if $COMPOSE up -d --build; then
-              PORT=$(grep -E '^API_PORT=' .env | cut -d= -f2 | tr -d '\r')
-              PORT=${PORT:-8000}
-              for i in $(seq 1 "$ATTEMPTS"); do
-                if curl -fsS "http://127.0.0.1:$PORT/health/db"; then OK=1; break; fi
-                sleep 3
-              done
+            if $COMPOSE up -d --build && wait_healthy "$ATTEMPTS"; then
+              OK=1
             fi
 
             if [ -z "$OK" ]; then
               echo "::error::배포 실패 → $PREV 로 롤백합니다."
-              $COMPOSE logs --tail=50 api
+              $COMPOSE logs --tail=50 api db
               git reset --hard "$PREV"
-              $COMPOSE up -d --build
-              exit 1
+
+              RESTORED="해당 없음"
+              if [ "$RESET_DB" = "true" ]; then
+                # 새 SQL 로 초기화됐거나 init 실패로 비어 있는 볼륨을 지운다
+                $COMPOSE down -v
+                if [ -n "$BACKUP" ]; then
+                  # 이전 코드로 DB 만 먼저 띄워 init 이 끝나길 기다린 뒤 백업을 한 트랜잭션으로 복구
+                  RESTORED="실패 ($BACKUP)"
+                  if $COMPOSE up -d --build db && wait_db_ready \
+                     && $COMPOSE exec -T db sh -c 'psql -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 --single-transaction' < "$BACKUP" > /dev/null; then
+                    RESTORED="완료 ($BACKUP)"
+                  fi
+                else
+                  # 배포 전 DB 가 떠 있지 않아 백업이 없으면 이전 코드의 init SQL 로 다시 적재
+                  RESTORED="백업 없음 → 이전 코드의 init SQL 로 재적재"
+                fi
+              fi
+
+              # 롤백한 서비스도 실제로 정상인지 다시 확인
+              if $COMPOSE up -d --build && wait_healthy 60; then
+                echo "::error::롤백 완료: $PREV 로 복귀, 헬스체크 통과 (DB 백업 복구: $RESTORED)"
+                exit 1
+              fi
+              echo "::error::롤백 후에도 헬스체크 실패 → 수동 조치가 필요합니다. (DB 백업 복구: $RESTORED)"
+              $COMPOSE ps
+              $COMPOSE logs --tail=100 api db
+              exit 2
             fi
 
             echo ""

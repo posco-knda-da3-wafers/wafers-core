@@ -27,7 +27,7 @@ CREATE TABLE users (
   employee_number varchar(12)  NOT NULL UNIQUE,
   department      varchar(30)  NOT NULL,
   position        varchar(30)  NOT NULL,
-  entity_status   varchar      NOT NULL
+  entity_status   text NOT NULL -- ACTIVE / DELETED
 );
 
 -- 고장 이력 테이블
@@ -46,7 +46,7 @@ INSERT INTO faults (fault_sec, fault_name, tool_id, fault_type) VALUES (6533184,
 CREATE TABLE maintenance_records (
   id           bigserial   PRIMARY KEY,
   tool_id      varchar(5)  NOT NULL REFERENCES tools(tool_id),
-  alarm_id     bigint REFERENCES alrams(id),                         
+  alarm_id     bigint,                         -- FK(→ alarms.id)는 alarms.sql 에서 추가 (alarms 가 003 에서 생성되므로)
   author TEXT NOT NULL,
   content  TEXT        NOT NULL,
   log_type TEXT NOT NULL,

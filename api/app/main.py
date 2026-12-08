@@ -4,12 +4,14 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.routers import alarms, fleet, maintenance, tools
+from app.routers import mlops
 
 app = FastAPI(title="Wafers API")
 app.include_router(fleet.router)
 app.include_router(tools.router)
 app.include_router(alarms.router)
 app.include_router(maintenance.router)
+app.include_router(mlops.router)  # 기존 API에 파일 기반 MLOps 경로 3종을 추가한다.
 
 
 @app.get("/health")
