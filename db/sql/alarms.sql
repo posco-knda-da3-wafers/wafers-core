@@ -2,8 +2,8 @@
 -- BEGIN~COMMIT으로 묶어 하나라도 실패하면 전부 취소된다(앞선 파일에는 영향 없음).
 BEGIN;
 
--- 재실행용 삭제
-DROP TABLE IF EXISTS alarms;
+-- 재실행용 삭제. CASCADE 는 maintenance_records 의 FK 제약만 함께 지운다(테이블·데이터는 유지, 아래에서 다시 건다)
+DROP TABLE IF EXISTS alarms CASCADE;
 
 CREATE TABLE alarms (
   id              bigserial        PRIMARY KEY,
@@ -53,5 +53,9 @@ FROM alarms_stage;
 
 -- id를 직접 넣었으므로 bigserial 시퀀스를 최댓값으로 맞춘다(안 하면 이후 INSERT가 id 1부터 시작해 PK 충돌)
 SELECT setval(pg_get_serial_sequence('alarms', 'id'), (SELECT max(id) FROM alarms));
+
+-- 정비 기록의 연결 경보 FK: core.sql(001) 실행 시점에는 alarms 가 없어서 여기서 건다. 자발 점검은 NULL
+ALTER TABLE maintenance_records
+  ADD CONSTRAINT maintenance_records_alarm_id_fkey FOREIGN KEY (alarm_id) REFERENCES alarms(id);
 
 COMMIT;

@@ -33,7 +33,7 @@ erDiagram
     maintenance_records {
         bigserial id PK
         varchar(5) tool_id FK
-        bigint alarm_id "no FK constraint"
+        bigint alarm_id FK "nullable"
         text author
         text content
         text log_type
@@ -155,16 +155,16 @@ erDiagram
     alarms ||--o{ alarm_causes : "alarm_id"
     alarms o|--o{ alarm_state : "active_alarm_id"
     models ||--o{ feature_subsystem_mapping : "model_version"
-    alarms o|..o{ maintenance_records : "alarm_id (logical)"
+    alarms o|--o{ maintenance_records : "alarm_id"
     feature_subsystem_mapping o|..o{ alarm_causes : "feature_name (logical)"
 ```
 
 ## 읽는 법과 제약
 
 - 실선은 실제 FK 제약, 점선은 **FK 제약이 없는 논리적 관계**입니다.
-  - `maintenance_records.alarm_id` → `alarms.id`: `core.sql`이 `alarms`보다 먼저 실행되어 FK를 걸지 않았습니다(이후 추가하는 `ALTER TABLE`도 없음).
   - `alarm_causes.feature_name` → `feature_subsystem_mapping.feature_name`: 값으로만 대응합니다.
-- 관계 기호: `||` 필수 1, `o|` 선택 0..1, `o{` 0..N. `alarms.parent_id`, `alarm_state.active_alarm_id`는 NULL을 허용합니다.
+- `maintenance_records.alarm_id` → `alarms.id` FK는 `core.sql`(001)이 `alarms`(003)보다 먼저 실행되므로 `alarms.sql` 끝에서 `ALTER TABLE`로 추가합니다.
+- 관계 기호: `||` 필수 1, `o|` 선택 0..1, `o{` 0..N. `alarms.parent_id`, `alarm_state.active_alarm_id`, `maintenance_records.alarm_id`는 NULL을 허용합니다.
 - `tools.tool_id`(PHM 장비 코드 `'01M01'`~`'10M02'`)는 UNIQUE이며, 다른 테이블은 `tools.id`가 아니라 이 컬럼을 FK로 참조합니다.
 - 복합 PK: `predictions(tool_id, checkpoint_sec)`.
 - UNIQUE: `users.email`, `users.employee_number`, `models.config_fingerprint`, `feature_subsystem_mapping(model_version, feature_name)`, `feature_subsystem_mapping(model_version, feature_order)`.

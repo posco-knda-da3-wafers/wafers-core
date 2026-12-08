@@ -72,7 +72,7 @@ def list_maintenance_logs(
 def create_maintenance_log(payload: MaintenanceLogCreate, db: Session = Depends(get_db)):
     ensure_tool_exists(db, payload.tool_id)
 
-    # maintenance_records.alarm_id 는 DB FK 가 없어서 API 에서 확인한다:
+    # 경보 존재 여부는 DB FK 도 막지만, 설비 일치 여부 검사와 명확한 422 메시지를 위해 API 에서 먼저 확인한다:
     # 존재하는 경보이고, 같은 설비의 경보여야 한다
     if payload.alarm_id is not None:
         alarm_tool = db.execute(
