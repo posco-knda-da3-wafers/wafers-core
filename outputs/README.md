@@ -31,7 +31,7 @@ outputs/
 │   ├── alarm_causes.csv
 │   └── alarm_state_final.csv
 ├── final_system/              # [선택 / db_export.zip 포함] 테스트 평가 요약표·샘플 경보 카드
-└── operating_points/          # [선택 / db_export.zip 포함] 운영점(헛경보 허용치) 비교표
+└── operating_points/          # [선택 / db_export.zip 포함] 운영점(오경보 허용치) 비교표
 ```
 
 ---
@@ -45,7 +45,7 @@ outputs/
 | **`inference_*/`** | `03_predict.py --out-dir outputs/inference_이름` 실행 시 생성 | 지정한 장비(또는 20대 전체)의 예측 확률·발령 경보·원인 진단 결과를 확인하는 폴더 |
 | **`db_export/`** | `04_export_for_db.py --out-dir outputs/db_export` 실행 (또는 `db_export.zip` 해제) 시 생성 | PostgreSQL DB 적재용 CSV 4종 저장 (`docker compose up` 시 `db/sql/` 초기화 스크립트가 `predictions.csv`·`alarms.csv`를 자동 적재) |
 | **`final_system/`** *(선택)* | `db_export.zip` 해제 시 포함 | 테스트 구간 95% 신뢰구간(`final_bootstrap_ci.csv`), 사건 분류(`final_event_classification.csv`), 샘플 경보 카드(`sample_alert_cards.json`) 등 평가 기록 |
-| **`operating_points/`** *(선택)* | `db_export.zip` 해제 시 포함 | 주간 헛경보 목표치별(`0.5`~`4.0회/주`) 재현율·F2·비용 절감 비교표 |
+| **`operating_points/`** *(선택)* | `db_export.zip` 해제 시 포함 | 주간 오경보 목표치별(`0.5`~`4.0회/주`) 재현율·F2·비용 절감 비교표 |
 
 ---
 
@@ -65,7 +65,7 @@ outputs/
 
 ### 3-3. `outputs/inference_*/` (`03_predict.py` 실행 결과)
 - **`predictions.parquet`**: 모든 10분 체크포인트의 예측 결과표.
-- **`alarms.csv`**: 단순 확률이 아니라 운영 규칙(**신선 가동 + 2회 연속 임계 초과 + 12시간 재알림 억제 + 긴급 승격**)을 통과해 **실제 울린 경보 목록**.
+- **`alarms.csv`**: 단순 확률이 아니라 운영 규칙(**최신 기록 가동 + 2회 연속 임계 초과 + 12시간 재알림 억제 + 긴급 승격**)을 통과해 **실제 울린 경보 목록**.
 - **`alarm_causes.json`**: 발령된 각 경보(`alarm_id`)마다 18개 피처가 위험도를 얼마나 올렸는지/낮췄는지(근사 TreeSHAP)와 의심 설비 부위·권장 점검 조치를 담은 JSON. *(경보가 0건이거나 `--no-shap` 옵션이면 생성되지 않음)*
 
 ### 3-4. `outputs/db_export/` (`04_export_for_db.py` 실행 결과 — DB 적재 전용)
