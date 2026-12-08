@@ -27,6 +27,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # 서버 타임존: initdb가 postgresql.conf의 timezone/log_timezone에 기록 → timestamptz가 서울 시간(+09)으로 표시
+      TZ: Asia/Seoul
     ports:
       # 내 PC에서만 접속 가능 (외부 노출 방지). 앞 번호가 내 PC 포트, 뒤 번호가 컨테이너 포트
       - "127.0.0.1:${DB_PORT:-5432}:5432"
