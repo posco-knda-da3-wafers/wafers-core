@@ -100,6 +100,30 @@ def test_checkpoint_grid_preserves_legacy_prediction_boundary():
     assert new[-1] - old[-1] == 12 * 3600
 
 
+@pytest.mark.parametrize("nested", [True, False])
+def test_demo_smoke_test_path_supports_repository_and_portable_layout(tmp_path, nested):
+    from mlops.demo import smoke_test_path
+    module = tmp_path / "ml/mlops/demo.py"
+    expected = tmp_path / ("ml/tests/test_mlops_smoke.py" if nested else "tests/test_mlops_smoke.py")
+    expected.parent.mkdir(parents=True)
+    expected.touch()
+    assert smoke_test_path(module) == expected
+
+
+@pytest.mark.parametrize("windows,recall,f2,fa,count", [((3, 12), .731, .562, 1.68, 171), ((6, 24), .703, .629, 1.07, 175)])
+def test_offline_benchmark_and_summary_are_horizon_aware(windows, recall, f2, fa, count):
+    from mlops.policy import offline_benchmark, benchmark_for_report, benchmark_label
+    from mlops.demo import summary
+    benchmark = offline_benchmark(windows)
+    assert (benchmark["recall"], benchmark["f2"], benchmark["fa_per_week"], benchmark["observable_events"]) == (recall, f2, fa, count)
+    assert benchmark_for_report({"shadow": {"v1.0": {"metrics": {"20_tools": {"eval_window_h": windows[1]}}}}}) == benchmark
+    report = {"benchmark_scope": benchmark, "shadow": {}, "drift": {"status": "warning"},
+              "decision": {"gate_verdict": "hold", "rollback_drill": {}, "active_after_rollback_drill": "v1.0"},
+              "verification": {"external_paths_unchanged": True}}
+    text = summary(report)
+    assert benchmark_label(benchmark) in text and f"{windows[1]}h 관측 {count}건" in text
+
+
 def registry_fixture(tmp_path):
     source = tmp_path / "source"
     source.mkdir()

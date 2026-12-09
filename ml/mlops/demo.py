@@ -22,7 +22,7 @@ from .evaluation import evaluate, state_machine_equivalence
 from .pipeline import (bundle_config, set_thresholds, prepare_operations, read_cached_folds, train_expanded,
                        prepare_future, predict, bounds, alignment_check, extend_operations_tail)
 from .runtime.config import CORE_FEATURES, CORE_SENSOR_FEATURES
-from .policy import OPERATIONAL_POLICY
+from .policy import OPERATIONAL_POLICY, offline_benchmark, benchmark_for_report, benchmark_label
 
 
 def clean_json(obj):
@@ -269,7 +269,7 @@ def promotion_and_rollback(args, results):
 
 
 def summary(report):
-    lines = ["# 운영 MLOps 재학습·복구 실증", "", "고정 오프라인 기준(70~100%): 재현율 70.3%, F2 0.629, 오경보 1.07/주. 이 기준을 이번 실증 수치로 대체하지 않습니다.",
+    lines = ["# 운영 MLOps 재학습·복구 실증", "", benchmark_label(benchmark_for_report(report)) + ". 이 기준을 이번 실증 수치로 대체하지 않습니다.",
              "", "이번 실증은 70~80% 누적 운영 후 80~100% 미래 구간을 평가합니다. 이 미래 구간은 이번 학습·보정에 사용되지 않았지만, 과거 오프라인 기준에는 포함됐습니다.",
              "", "| 모델 | 20대 재현율 | F2 | FA/주 | 출동/일 | 19대 재현율 | F2 | FA/주 |", "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for version, r in report["shadow"].items():
@@ -333,7 +333,7 @@ def finalize_saved(args):
                     "future_reads": store.read_json("future_read_audit.json"), "audit_chain_verified": decision["audit_chain_verified"]}
     store.write_json("rolling_verification.json", verification)
     noop = bool(np.allclose(result["v1.0"]["thresholds"], result["v1.0-recal"]["thresholds"], rtol=0, atol=1e-12))
-    report = {"benchmark_scope": prereg["fixed_offline_benchmark"], "operational_scope": {"operations": [.70, .80], "future": [.80, 1.], "current_training_and_calibration_never_use_future": True, "historically_part_of_offline_test": True},
+    report = {"benchmark_scope": benchmark_for_report({"shadow": result}, prereg.get("horizons_hours")), "operational_scope": {"operations": [.70, .80], "future": [.80, 1.], "current_training_and_calibration_never_use_future": True, "historically_part_of_offline_test": True},
               "drift": store.read_json("drift_report.json"), "shadow": result, "decision": decision, "threshold_recalibration_noop": noop,
               "completion_status": ("completed" if all(per_root.values()) else "completed_with_acknowledged_concurrent_changes") if not unacknowledged and same_frozen else "evaluation_complete_with_integrity_alert",
               "operational_policy": OPERATIONAL_POLICY,
@@ -344,6 +344,13 @@ def finalize_saved(args):
     if not same_frozen or unacknowledged:
         raise AssertionError("Integrity alert retained in completed evaluation reports; no external files were reverted")
     return report
+
+
+def smoke_test_path(module_path=None):
+    """저장소의 ml/tests를 우선하고, 독립 패키지의 tests 배치도 지원한다."""
+    module = Path(module_path or __file__).resolve()
+    preferred = module.parents[1] / "tests/test_mlops_smoke.py"
+    return preferred if preferred.is_file() else module.parents[2] / "tests/test_mlops_smoke.py"
 
 
 def run(args):
@@ -364,10 +371,11 @@ def run(args):
     else:
         preserved = snapshot(roots)
         store.write_json("source_preservation_before.json", preserved)
+    windows = sorted(map(int, bundle_config(args.models_dir)["family_weights"]))
     prereg = {"train_fold_end": [.60, .675, .75], "calibration": [.75, .80], "operations": [.70, .80], "future": [.80, 1.],
-              "purge_hours": 72, "families": ["lgb", "xgb", "cat"], "horizons_hours": sorted(map(int, bundle_config(args.models_dir)["family_weights"])), "features": list(CORE_FEATURES),
+              "purge_hours": 72, "families": ["lgb", "xgb", "cat"], "horizons_hours": windows, "features": list(CORE_FEATURES),
               "hp_policy": "Production tree counts, weights and strong regularization frozen; no holdout search", "threshold_policy": "43 pre-fixed common logit shifts plus disabled endpoint; maximize budget utilization under cap", "fa_cap": args.fa_cap,
-              "promotion_priority": ["v1.1", "v1.0-recal"], "fixed_offline_benchmark": {"range": [.70, 1.], "recall": .703, "f2": .629, "fa_per_week": 1.07}}
+              "promotion_priority": ["v1.1", "v1.0-recal"], "fixed_offline_benchmark": offline_benchmark(windows)}
     store.write_json("preregistration.json", prereg)
     if not args.resume:
         seed(args.models_dir, args.state_dir)
@@ -380,7 +388,7 @@ def run(args):
     test_tmp = (package_root / ".pytest_tmp").resolve()
     if not test_tmp.is_relative_to(package_root.resolve()):
         raise ValueError("Test temporary directory must remain inside the package")
-    subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", str(package_root / "tests/test_mlops_smoke.py"),
+    subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", str(smoke_test_path()),
                     f"--basetemp={test_tmp}", f"--junitxml={store.path('pytest_results.xml')}"], cwd=package_root, check=True)
     report = finalize_saved(args)
     print(json.dumps(clean_json({"gate": decision, "metrics": {k: v["metrics"] for k, v in result.items()}}), ensure_ascii=True), flush=True)

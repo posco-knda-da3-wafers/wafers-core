@@ -107,6 +107,29 @@ def test_model_list_real_gates_and_fingerprints(api):
     assert models["v1.1"]["can_activate"] is False and models["v1.1"]["gate_verdict"] == "hold"
 
 
+@pytest.mark.parametrize("noop,passed", [(True, True), (True, False), (False, True), (False, False)])
+def test_recalibration_note_matches_actual_change_and_gate(api, noop, passed):
+    """임계값 유지/변경과 승격 통과/보류를 혼동하지 않는 HTTP 설명을 확인한다."""
+    path = api.state / "rolling_demo_report.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    report["threshold_recalibration_noop"] = noop
+    candidate = report["shadow"]["v1.0-recal"]
+    if not passed:
+        for metrics in candidate["metrics"].values():
+            metrics["event_coverage_rate"] -= .01
+    candidate["gate"] = promotion_gate(report["shadow"]["v1.0"]["metrics"], candidate["metrics"], candidate["integrity"])
+    path.write_text(json.dumps(report), encoding="utf-8")
+    code, result = call(api, "GET", "/api/v1/models")
+    assert code == 200
+    model = next(row for row in result["models"] if row["version"] == "v1.0-recal")
+    expected = "같은 임계값" if noop else "임계값 재보정 적용"
+    assert expected in model["note"]
+    if not noop:
+        assert "같은 임계값" not in model["note"]
+    assert ("4대 승격 게이트 통과" if passed else "재현율 비퇴행 게이트 미충족으로 자동 보류") in model["note"]
+    assert model["can_activate"] is passed
+
+
 def test_rejected_retrain_is_audited_and_never_active(api):
     code, result = call(api, "POST", "/api/v1/models/v1.1/activate", {"reason": "test_gate_rejection"})
     assert code == 409 and result["detail"] == "promotion_gate_rejected"
