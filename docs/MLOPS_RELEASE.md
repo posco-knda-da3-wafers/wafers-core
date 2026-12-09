@@ -135,3 +135,31 @@ API 는 모두 이 합성 조회를 쓴다 (`api/app/composition.py`):
 - 이미 그 버전이면 409 `already_active`. 등록 안 된 버전은 409 `model_version_not_registered`.
 - `models.status` 는 전환한 버전이 `active`, 직전 `active` 는 `archived`. `model_events` 에 `manual_activate` / `rollback` 과 설비 목록·전환 시각이 남는다.
 - 적재기와 같은 advisory lock 으로 직렬화된다.
+- `GET /api/v1/models` 응답의 `control_enabled` 로 화면이 전환 버튼을 미리 잠근다.
+
+### 대시보드에서 시연하기 (로컬 compose, 배포와 같은 Nginx 경로)
+
+```bash
+# 1) core: 배포 설정 + 전환 허용 (토큰은 아무 값, 대시보드와 같아야 함)
+cd wafers-core
+MLOPS_CONTROL_ENABLED=true MLOPS_CONTROL_TOKEN=local-test-token \
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T api \
+  python -m app.jobs.load_release --all /app/releases --if-empty --wait-db 120
+# 2) 대시보드: Nginx 가 전환 요청에만 토큰을 붙인다
+cd ../wafers-dashboard && MLOPS_CONTROL_TOKEN=local-test-token docker compose up -d
+# → http://localhost/ (DASHBOARD_PORT 기본 80)
+# 처음 상태로 되돌리기: core 에서 같은 -f 두 개로 down -v 후 1) 다시
+```
+
+시연 순서 (d0 기준, 재생 막대 위치는 설비별 시간축이 달라 대략값):
+
+| 재생 위치 | 할 일 | 보이는 것 |
+|---|---|---|
+| 앞쪽(≈20,000분) | 모델 정보 › v1.1·v1.2 | "학습 전" 으로 잠김 (미래 모델) |
+| ≈230,000분 | v1.1 **강제 전환** (사유 입력) | 판정 거절이라 사유 필수. 전환 후 그래프에 "v1.1 수동 전환" 점선, 기준선이 그 지점부터 v1.1 값 |
+| ≈330,000분 | v1.2 강제 전환 | v1.0 → v1.1 → v1.2 가 이어진 운영 이력 |
+| 그 뒤 | v1.0 **롤백** | 이전 운영 버전이라 사유 없이 바로 전환, 감사 이력 `rollback` |
+
+설비마다 재생 시각에 이미 학습된 버전만 바뀐다(전환 결과의 `skipped_tools.not_trained_yet`).
+전환은 재생 시각의 **다음 순간부터** 적용되므로 전환 직후 그래프는 그대로다. ▶ 재생(또는 막대를 앞으로)하면 전환 지점 점선·새 기준선이 나타난다.

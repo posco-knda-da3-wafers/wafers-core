@@ -36,9 +36,13 @@ class ActivationRequest(BaseModel):
     force: bool = Field(default=False, description="판정 미통과 버전 강제 전환 (reason 필수)")
 
 
+def control_enabled() -> bool:
+    return os.environ.get("MLOPS_CONTROL_ENABLED", "").lower() in {"1", "true"}
+
+
 def require_control(token: str | None) -> None:
     """명시적으로 켠 제어 API만 허용한다. 토큰을 설정했으면 상수 시간 비교로 검증한다."""
-    if os.environ.get("MLOPS_CONTROL_ENABLED", "").lower() not in {"1", "true"}:
+    if not control_enabled():
         raise HTTPException(403, "mlops_control_disabled")
     expected = os.environ.get("MLOPS_CONTROL_TOKEN", "")
     if expected and (not isinstance(token, str) or not hmac.compare_digest(token.encode(), expected.encode())):
@@ -166,6 +170,7 @@ def list_models(
                     + (f" · 평가 {row['eval_window']}" if row["eval_window"] else ""),
         })
     return {"active_version": active, "as_of_sec": as_of, "replay_minutes": replay_minutes, "models": items,
+            "control_enabled": control_enabled(),
             "metrics_scope": "버전별 판정 평가 구간(eval_window) 지표", "source": "live"}
 
 

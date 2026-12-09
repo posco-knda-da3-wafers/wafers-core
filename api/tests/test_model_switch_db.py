@@ -152,7 +152,10 @@ def test_01_models_list_marks_future_and_gate(client):
 
 def test_02_control_requires_flag_and_token(client, monkeypatch):
     monkeypatch.delenv("MLOPS_CONTROL_ENABLED", raising=False)
+    assert client.get("/api/v1/models").json()["control_enabled"] is False
     assert activate(client, "v1.1", {}, replay_minutes=30).status_code == 403
+    monkeypatch.setenv("MLOPS_CONTROL_ENABLED", "true")
+    assert client.get("/api/v1/models").json()["control_enabled"] is True
     monkeypatch.setenv("MLOPS_CONTROL_ENABLED", "true")
     monkeypatch.setenv("MLOPS_CONTROL_TOKEN", TOKEN)
     r = activate(client, "v1.1", {"x-mlops-token": "wrong"}, replay_minutes=30)
