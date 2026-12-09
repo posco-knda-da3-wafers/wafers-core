@@ -64,7 +64,7 @@ def merge_fault_records(tool_faults: pd.DataFrame, etching_times: np.ndarray | N
         return pd.DataFrame(columns=['fault_type', 'event_time', 'last_record_time', 'record_count'])
     return pd.concat(event_frames, ignore_index=True).sort_values('event_time', kind='stable').reset_index(drop=True)
 
-def mark_fault_episodes(events_df: pd.DataFrame, etching_times: np.ndarray | None=None) -> pd.DataFrame:
+def mark_fault_episodes(events_df: pd.DataFrame, etching_times: np.ndarray | None=None, label_window_hours: float=LABEL_WINDOW_HOURS) -> pd.DataFrame:
     if events_df.empty:
         return events_df.assign(is_onset=pd.Series(dtype=bool), episode_id=pd.Series(dtype='int64'), is_observable=pd.Series(dtype=bool))
     events = events_df.sort_values('event_time', kind='stable').reset_index(drop=True).copy()
@@ -94,7 +94,7 @@ def mark_fault_episodes(events_df: pd.DataFrame, etching_times: np.ndarray | Non
             episode_id[row_i] = next_ep
     if has_etch:
         ev_times = events['event_time'].to_numpy(dtype=np.float64)
-        rows_24h = np.searchsorted(etching_times, ev_times, side='right') - np.searchsorted(etching_times, ev_times - LABEL_WINDOW_HOURS * SECONDS_PER_HOUR, side='left')
+        rows_24h = np.searchsorted(etching_times, ev_times, side='right') - np.searchsorted(etching_times, ev_times - label_window_hours * SECONDS_PER_HOUR, side='left')
         is_observable = rows_24h >= OBSERVABLE_MIN_ETCHING_ROWS
     else:
         is_observable = np.ones(len(events), dtype=bool)
@@ -103,17 +103,17 @@ def mark_fault_episodes(events_df: pd.DataFrame, etching_times: np.ndarray | Non
     events['is_observable'] = is_observable
     return events
 
-def load_fault_events(tool_id: str, etching_times: np.ndarray | None=None, faults_df: pd.DataFrame | None=None, faults_path: Path=FAULTS_PATH) -> pd.DataFrame:
+def load_fault_events(tool_id: str, etching_times: np.ndarray | None=None, faults_df: pd.DataFrame | None=None, faults_path: Path=FAULTS_PATH, label_window_hours: float=LABEL_WINDOW_HOURS) -> pd.DataFrame:
     src = faults_df if faults_df is not None else load_faults(faults_path)
     tool_faults = src[src[TOOL_COLUMN] == tool_id].drop_duplicates([TIME_COLUMN, 'fault_type'])
     events = merge_fault_records(tool_faults, etching_times=etching_times)
-    return mark_fault_episodes(events, etching_times=etching_times)
+    return mark_fault_episodes(events, etching_times=etching_times, label_window_hours=label_window_hours)
 
-def build_checkpoint_times(row_times: np.ndarray, all_event_times: np.ndarray) -> np.ndarray:
+def build_checkpoint_times(row_times: np.ndarray, all_event_times: np.ndarray, label_window_hours: float=LABEL_WINDOW_HOURS) -> np.ndarray:
     t_min, t_max = (float(row_times[0]), float(row_times[-1]))
     cp_sec = CHECKPOINT_MINUTES * 60.0
     first_cp = np.ceil((t_min + GAP_LOOKBACK_HOURS * SECONDS_PER_HOUR) / cp_sec) * cp_sec
-    cp_times = np.arange(first_cp, t_max - LABEL_WINDOW_HOURS * SECONDS_PER_HOUR, cp_sec)
+    cp_times = np.arange(first_cp, t_max - label_window_hours * SECONDS_PER_HOUR, cp_sec)
     h_after = hours_since_previous_event(cp_times, all_event_times)
     keep = np.isnan(h_after) | (h_after >= POST_FAULT_EXCLUDE_HOURS)
     return cp_times[keep]
@@ -176,7 +176,7 @@ def slice_and_truncate_labels(df: pd.DataFrame, tool_bounds: dict[str, tuple[flo
                 sub[col] = h_vals
     return sub
 
-def prepare_train_indices(frame: pd.DataFrame, fresh_only: bool=True, stride: int=6, window_hours: int=24) -> np.ndarray:
+def prepare_train_indices(frame: pd.DataFrame, fresh_only: bool=True, stride: int=6, window_hours: int=12) -> np.ndarray:
     keep = np.ones(len(frame), dtype=bool)
     if fresh_only and 'window_age_minutes' in frame.columns:
         keep &= fresh_mask(frame)

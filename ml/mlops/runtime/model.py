@@ -93,7 +93,7 @@ def get_best_num_trees(family: str, fitted_model: object) -> int:
         return max(int(bi) + 1 if bi is not None and bi >= 0 else int(fitted_model.tree_count_), 25)
     raise ValueError(family)
 
-def fit_gbdt_unweighted(family: str, tr_df: pd.DataFrame, va_df: pd.DataFrame | None, feature_columns: list[str] | tuple[str, ...]=CORE_FEATURES, hours_col: str=HOURS_COOL, window_hours: int=24, seed: int=RANDOM_SEED, fixed_trees: int | None=None):
+def fit_gbdt_unweighted(family: str, tr_df: pd.DataFrame, va_df: pd.DataFrame | None, feature_columns: list[str] | tuple[str, ...]=CORE_FEATURES, hours_col: str=HOURS_COOL, window_hours: int=12, seed: int=RANDOM_SEED, fixed_trees: int | None=None):
     fcols = list(feature_columns)
     tr_h = tr_df[hours_col].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64)
     keep_tr = np.array(fresh_mask(tr_df), dtype=bool, copy=True)
@@ -150,7 +150,7 @@ def fit_gbdt_unweighted(family: str, tr_df: pd.DataFrame, va_df: pd.DataFrame | 
         return model
     raise ValueError(f'지원하지 않는 모델 패밀리: {family}')
 
-def compute_fam_weights_on_tune(tune_df: pd.DataFrame, tune_preds_by_fam: dict[str, np.ndarray], hours_col: str=HOURS_COOL, window_hours: int=24, families: tuple[str, ...]=FAMILIES) -> dict[str, float]:
+def compute_fam_weights_on_tune(tune_df: pd.DataFrame, tune_preds_by_fam: dict[str, np.ndarray], hours_col: str=HOURS_COOL, window_hours: int=12, families: tuple[str, ...]=FAMILIES) -> dict[str, float]:
     fr = fresh_mask(tune_df)
     ex_fr = fr & (tune_df['tool'].astype(str).to_numpy() != EXCLUDED_TOOL)
     y = (tune_df[hours_col].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) < window_hours).astype('int8')
@@ -183,6 +183,7 @@ def compute_model_fingerprint(features: list[str] | tuple[str, ...]=CORE_FEATURE
 
 @dataclass
 class COREEnsembleModel:
+    """두 예측 구간의 18개 모델을 묶는다. 저장된 구간에 맞춰 구형 모델도 읽는다."""
     features: list[str]
     models_by_w: dict[int, dict[str, list[LoadedBaseModel]]]
     fam_weights_by_w: dict[int, dict[str, float]]
@@ -191,9 +192,17 @@ class COREEnsembleModel:
     thr_p2: float = DEFAULT_THR_P2
     locked_trees_by_w: dict[int, dict[str, int]] = field(default_factory=dict)
     config_fingerprint: str = ''
-    model_name: str = 'Final_CORE_unweighted'
+    model_name: str = 'cooling_early_warning'
+
+    @property
+    def horizons(self) -> tuple[int, int]:
+        windows = tuple(sorted(self.models_by_w))
+        if windows not in {(3, 12), (6, 24)}:
+            raise ValueError(f'Unsupported model horizons: {windows}')
+        return windows
 
     def _resolve_fold_matrices(self, X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...]) -> list[np.ndarray]:
+        """폴드별(ref<=0.40/0.475/0.55) 3개 입력 행렬을 검증·변환한다 (단일 입력 복제 fallback 금지)."""
         n_folds = len(self.fold_weights)
         if not isinstance(X, (list, tuple)):
             raise ValueError(f'폴드별 {n_folds}개 입력(list/tuple)이 필요합니다 (단일 전처리기·단일 행렬 복제 fallback 금지).')
@@ -218,6 +227,7 @@ class COREEnsembleModel:
         return mats
 
     def predict_track(self, window_hours: int, X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...]) -> tuple[np.ndarray, np.ndarray]:
+        """저장된 예측 구간의 확률과 로짓을 반환한다. 폴드별 입력 3개가 필요하다."""
         mats = self._resolve_fold_matrices(X)
         fold_preds: dict[str, list[np.ndarray]] = {fam: [] for fam in FAMILIES}
         for fam in FAMILIES:
@@ -226,15 +236,18 @@ class COREEnsembleModel:
         return combine_fold_and_fam_logits(fold_preds, self.fold_weights, self.fam_weights_by_w[window_hours], FAMILIES)
 
     def predict_proba(self, X: list[np.ndarray] | tuple[np.ndarray, ...] | list[pd.DataFrame] | tuple[pd.DataFrame, ...]) -> dict[str, np.ndarray]:
-        p1, l1 = self.predict_track(6, X)
-        p2, l2 = self.predict_track(24, X)
+        """모델에 저장된 P1·P2 구간의 확률과 로짓을 함께 반환한다."""
+        p1, l1 = self.predict_track(self.horizons[0], X)
+        p2, l2 = self.predict_track(self.horizons[1], X)
         return {'p1_prob': p1, 'p1_logit': l1, 'p2_prob': p2, 'p2_logit': l2}
 
     def save(self, models_dir: Path | str) -> Path:
+        """18개 구성 모델을 네이티브 포맷(.txt/.json/.cbm)과 manifest JSON으로 저장한다."""
         out_dir = Path(models_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         saved_files: dict[str, dict[str, list[str]]] = {}
-        for w_h, w_tag in [(6, 'p1_6h'), (24, 'p2_24h')]:
+        for track, w_h in enumerate(self.horizons, 1):
+            w_tag = f'p{track}_{w_h}h'
             saved_files[w_tag] = {}
             for fam in FAMILIES:
                 saved_files[w_tag][fam] = []
@@ -255,18 +268,24 @@ class COREEnsembleModel:
                     else:
                         raise ValueError(fam)
                     saved_files[w_tag][fam].append(fp.name)
-        manifest = {'model_name': self.model_name, 'config_fingerprint': self.config_fingerprint or compute_model_fingerprint(self.features), 'features': list(self.features), 'imbalance_method': 'none', 'es_weighted': False, 'folds': [list(f) for f in LF_FOLDS], 'fold_weights': list(self.fold_weights), 'fam_weights_p1_6h': {k: float(v) for k, v in self.fam_weights_by_w[6].items()}, 'fam_weights_p2_24h': {k: float(v) for k, v in self.fam_weights_by_w[24].items()}, 'locked_trees_p1_6h': self.locked_trees_by_w.get(6, {}), 'locked_trees_p2_24h': self.locked_trees_by_w.get(24, {}), 'thresholds': {'thr_p1_cal_0p8_fa_wk': float(self.thr_p1), 'thr_p2_cal_1p5_fa_wk': float(self.thr_p2), 'debounce_steps': ALARM_DEBOUNCE_STEPS, 'cooldown_hours': ALARM_COOLDOWN_HOURS, 'p1_escalation_during_p2_cooldown': True}, 'stage2_status': STAGE2_STATUS, 'pressure_high_operational_rules': list(PRESSURE_HIGH_OPERATIONAL_RULES), 'model_files': saved_files}
+        # DB 적재 호환 키와 중립 키에 같은 현재 임계값을 기록한다.
+        manifest = {'model_name': self.model_name, 'config_fingerprint': self.config_fingerprint or compute_model_fingerprint(self.features), 'features': list(self.features), 'imbalance_method': 'none', 'es_weighted': False, 'folds': [list(f) for f in LF_FOLDS], 'fold_weights': list(self.fold_weights), f'fam_weights_p1_{self.horizons[0]}h': {k: float(v) for k, v in self.fam_weights_by_w[self.horizons[0]].items()}, f'fam_weights_p2_{self.horizons[1]}h': {k: float(v) for k, v in self.fam_weights_by_w[self.horizons[1]].items()}, f'locked_trees_p1_{self.horizons[0]}h': self.locked_trees_by_w.get(self.horizons[0], {}), f'locked_trees_p2_{self.horizons[1]}h': self.locked_trees_by_w.get(self.horizons[1], {}), 'horizons_hours': list(self.horizons), 'thresholds': {'thr_p1': float(self.thr_p1), 'thr_p2': float(self.thr_p2), 'thr_p1_cal_0p8_fa_wk': float(self.thr_p1), 'thr_p2_cal_1p5_fa_wk': float(self.thr_p2), 'debounce_steps': ALARM_DEBOUNCE_STEPS, 'cooldown_hours': ALARM_COOLDOWN_HOURS, 'p1_escalation_during_p2_cooldown': True}, 'stage2_status': STAGE2_STATUS, 'pressure_high_operational_rules': list(PRESSURE_HIGH_OPERATIONAL_RULES), 'model_files': saved_files}
         mpath = out_dir / 'final_ensemble_manifest.json'
         mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
         return mpath
 
     @classmethod
     def load(cls, models_dir: Path | str | None=None) -> 'COREEnsembleModel':
+        """저장된 manifest와 18개 네이티브 모델 파일을 로드한다 (XGB iteration_range 강제 적용)."""
         mdir = Path(os.environ.get('WAFERS_MODELS_DIR', FINAL_MODELS_DIR)) if models_dir is None else Path(models_dir)
         manifest = json.loads((mdir / 'final_ensemble_manifest.json').read_text(encoding='utf-8'))
-        models_by_w: dict[int, dict[str, list[LoadedBaseModel]]] = {6: {}, 24: {}}
-        for w_h, w_tag in [(6, 'p1_6h'), (24, 'p2_24h')]:
-            for fam in FAMILIES:
-                models_by_w[w_h][fam] = [load_native_model(fam, mdir / fname) for fname in manifest['model_files'][w_tag][fam]]
+        files = manifest['model_files']
+        windows = (3, 12) if 'p1_3h' in files and 'p2_12h' in files else (6, 24)
+        if tuple(manifest.get('horizons_hours', windows)) != windows:
+            raise ValueError('Manifest horizons do not match model files')
+        models_by_w = {w: {} for w in windows}
+        for track, window in enumerate(windows, 1):
+            for family in FAMILIES:
+                models_by_w[window][family] = [load_native_model(family, mdir / name) for name in files[f'p{track}_{window}h'][family]]
         thrs = manifest.get('thresholds', {})
-        return cls(features=list(manifest['features']), models_by_w=models_by_w, fam_weights_by_w={6: {k: float(v) for k, v in manifest['fam_weights_p1_6h'].items()}, 24: {k: float(v) for k, v in manifest['fam_weights_p2_24h'].items()}}, fold_weights=[float(x) for x in manifest['fold_weights']], thr_p1=float(thrs.get('thr_p1_cal_0p8_fa_wk', DEFAULT_THR_P1)), thr_p2=float(thrs.get('thr_p2_cal_1p5_fa_wk', DEFAULT_THR_P2)), locked_trees_by_w={6: manifest.get('locked_trees_p1_6h', {}), 24: manifest.get('locked_trees_p2_24h', {})}, config_fingerprint=str(manifest.get('config_fingerprint', '')), model_name=str(manifest.get('model_name', 'Final_CORE_unweighted')))
+        return cls(features=list(manifest['features']), models_by_w=models_by_w, fam_weights_by_w={w: {k: float(v) for k, v in manifest[f'fam_weights_p{track}_{w}h'].items()} for track, w in enumerate(windows, 1)}, fold_weights=[float(x) for x in manifest['fold_weights']], thr_p1=float(thrs.get('thr_p1', thrs.get('thr_p1_cal_0p8_fa_wk', 0.180233 if windows == (6, 24) else DEFAULT_THR_P1))), thr_p2=float(thrs.get('thr_p2', thrs.get('thr_p2_cal_1p5_fa_wk', 0.273669 if windows == (6, 24) else DEFAULT_THR_P2))), locked_trees_by_w={w: manifest.get(f'locked_trees_p{track}_{w}h', {}) for track, w in enumerate(windows, 1)}, config_fingerprint=str(manifest.get('config_fingerprint', '')), model_name=str(manifest.get('model_name', 'cooling_early_warning')))

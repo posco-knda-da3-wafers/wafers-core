@@ -52,7 +52,7 @@ def compute_matched_onset_mask(frame: pd.DataFrame, hours_col: str=HOURS_COOL, o
     matched_onset = np.isfinite(ev_time) & np.isfinite(onset_ev_time) & (np.abs(onset_ev_time - ev_time) <= tol_sec)
     return (ev_time, onset_ev_time, matched_onset)
 
-def evaluate_active_interval_track(frame: pd.DataFrame, scores: np.ndarray | None, state_out: dict, window_hours: int=24, subset_name: str='all_20_tools', track_name: str='P1_OR_P2', thr_desc: str='', hours_col: str=HOURS_COOL, onset_col: str=ONSET_COOL, tool_filter_mask: np.ndarray | None=None) -> tuple[dict, pd.DataFrame]:
+def evaluate_active_interval_track(frame: pd.DataFrame, scores: np.ndarray | None, state_out: dict, window_hours: int=12, subset_name: str='all_20_tools', track_name: str='P1_OR_P2', thr_desc: str='', hours_col: str=HOURS_COOL, onset_col: str=ONSET_COOL, tool_filter_mask: np.ndarray | None=None) -> tuple[dict, pd.DataFrame]:
     sub_mask = np.ones(len(frame), dtype=bool) if tool_filter_mask is None else np.asarray(tool_filter_mask, dtype=bool)
     sub_df = frame.loc[sub_mask].reset_index(drop=True)
     allowed_tools = set(sub_df['tool'].astype(str).unique())
@@ -85,7 +85,7 @@ def evaluate_active_interval_track(frame: pd.DataFrame, scores: np.ndarray | Non
     ev_time_all, _, matched_onset_all = compute_matched_onset_mask(sub_df, hours_col=hours_col, onset_col=onset_col)
     te_h_low = sub_df[HOURS_LOW].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) if HOURS_LOW in sub_df else np.full(len(sub_df), NO_FUTURE_FAULT_HOURS)
     te_h_leak = sub_df[HOURS_LEAK].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) if HOURS_LEAK in sub_df else np.full(len(sub_df), NO_FUTURE_FAULT_HOURS)
-    is_leak_row = ((te_h_leak < 24.0) & (te_h_leak <= te_h_low)).astype('int8')
+    is_leak_row = ((te_h_leak < window_hours) & (te_h_leak <= te_h_low)).astype('int8')
     in_w = np.isfinite(h_raw) & (h_raw < window_hours)
     ev_table_rows: list[dict] = []
     early_covering_dispatch_ids: set[int] = set()

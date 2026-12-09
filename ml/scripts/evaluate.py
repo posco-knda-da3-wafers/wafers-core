@@ -105,7 +105,7 @@ def evaluate_active_interval_track(
     frame: pd.DataFrame,
     scores: np.ndarray | None,
     state_out: dict,
-    window_hours: int = 24,
+    window_hours: int = 12,
     subset_name: str = "all_20_tools",
     track_name: str = "P1_OR_P2",
     thr_desc: str = "",
@@ -160,7 +160,7 @@ def evaluate_active_interval_track(
     ev_time_all, _, matched_onset_all = compute_matched_onset_mask(sub_df, hours_col=hours_col, onset_col=onset_col)
     te_h_low = sub_df[HOURS_LOW].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) if HOURS_LOW in sub_df else np.full(len(sub_df), NO_FUTURE_FAULT_HOURS)
     te_h_leak = sub_df[HOURS_LEAK].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64) if HOURS_LEAK in sub_df else np.full(len(sub_df), NO_FUTURE_FAULT_HOURS)
-    is_leak_row = ((te_h_leak < 24.0) & (te_h_leak <= te_h_low)).astype("int8")
+    is_leak_row = ((te_h_leak < window_hours) & (te_h_leak <= te_h_low)).astype("int8")
 
     in_w = np.isfinite(h_raw) & (h_raw < window_hours)
     ev_table_rows: list[dict] = []

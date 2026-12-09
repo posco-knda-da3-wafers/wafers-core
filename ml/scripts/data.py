@@ -300,7 +300,7 @@ def prepare_train_indices(
     frame: pd.DataFrame,
     fresh_only: bool = True,
     stride: int = 6,
-    window_hours: int = 24,
+    window_hours: int = 12,
 ) -> np.ndarray:
     """가동 중(fresh) 필터 + 장비별 시간순 균일 스트라이드(자기상관 완화) 학습 인덱스를 반환한다."""
     keep = np.ones(len(frame), dtype=bool)

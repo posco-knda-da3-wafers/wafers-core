@@ -99,7 +99,7 @@ def gate_for(report, version):
              and all(v is True for v in gate["checks"].values()))
     if valid:
         try:
-            cap = min(float(os.environ.get("MLOPS_FA_CAP", "1.5")), float(gate.get("fa_cap", 1.5)))
+            cap = min(float(os.environ.get("MLOPS_FA_CAP", "2.0")), float(gate.get("fa_cap", 1.5)))
             candidate = report["shadow"][version]
             rebuilt = promotion_gate(report["shadow"]["v1.0"]["metrics"], candidate["metrics"], candidate["integrity"], cap)
             valid = math.isfinite(cap) and cap > 0 and rebuilt["verdict"] == "promote" and rebuilt["checks"] == gate["checks"]
@@ -181,7 +181,17 @@ def models():
             if version == "v1.0":
                 name, note = "최종 모델 (18피처)", "기준 버전"
             elif version == "v1.0-recal":
-                name, note = "임계값 재보정 후보 (18피처)", "기존과 실질적으로 같은 임계값 · 개선 입증 아님"
+                name = "임계값 재보정 후보 (18피처)"
+                noop = report.get("threshold_recalibration_noop")
+                note = ("기존과 실질적으로 같은 임계값 · 개선 입증 아님" if noop is True else
+                        "임계값 재보정 적용" if noop is False else "임계값 재보정 여부 확인 필요")
+                checks = gate.get("checks", {}) if isinstance(gate, dict) else {}
+                if passed:
+                    note += " · 4대 승격 게이트 통과"
+                elif any(checks.get(key) is False for key in ("twenty_tool_recall_f2", "nineteen_tool_recall_f2")):
+                    note += " · 재현율 비퇴행 게이트 미충족으로 자동 보류"
+                else:
+                    note += " · 승격 게이트 미충족으로 자동 보류"
             elif version == "v1.1":
                 name, note = "확장 재학습 후보 (18피처)", "재현율·F2 저하로 승격 거절"
             else:

@@ -13,7 +13,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 from .storage import FileStorageAdapter, fingerprint, tree_sha
 from .runtime.config import CORE_REQUIRED_RAW_COLUMNS, CORE_FEATURES, SHUTTER_COLUMN, HOURS_TO_COLS
-from .runtime.data import load_tool_time_bounds, load_fault_events, slice_and_truncate_labels, hours_since_previous_event
+from .runtime.data import load_tool_time_bounds, load_fault_events, slice_and_truncate_labels, hours_since_previous_event, build_checkpoint_times
 from .runtime.features import FeaturePreprocessor, compute_core_features_for_tool
 from .runtime.model import COREEnsembleModel, FAMILIES, fit_gbdt_unweighted, wrap_fitted_model
 
@@ -34,12 +34,19 @@ def operational_checkpoints(raw, events, cut):
 
 
 def public_config(manifest, preprocessor_names):
-    return {"model_name": "cooling_early_warning", "features": manifest["features"], "fold_weights": manifest["fold_weights"],
-            "family_weights": {"6": manifest["fam_weights_p1_6h"], "24": manifest["fam_weights_p2_24h"]},
-            "locked_trees": {"6": manifest["locked_trees_p1_6h"], "24": manifest["locked_trees_p2_24h"]},
-            "thresholds": [manifest["thresholds"]["thr_p1_cal_0p8_fa_wk"], manifest["thresholds"]["thr_p2_cal_1p5_fa_wk"]],
-            "preprocessors": preprocessor_names, "split_spec": manifest.get("rolling_split", {"fold_train_end": [.40, .475, .55], "calibration": [.55, .70]}),
-            "alarm": {"debounce_steps": 2, "cooldown_hours": 12, "escalation": True}, "schema_version": 1}
+    """구형 등록 정보의 지문을 유지하면서 새 모델의 예측 구간도 설정에 담는다."""
+    windows = manifest.get("horizons_hours", [3, 12] if "p1_3h" in manifest.get("model_files", {}) else [6, 24])
+    thresholds = manifest["thresholds"]
+    config = {"model_name": "cooling_early_warning", "features": manifest["features"], "fold_weights": manifest["fold_weights"],
+              "family_weights": {str(w): manifest[f"fam_weights_p{i}_{w}h"] for i, w in enumerate(windows, 1)},
+              "locked_trees": {str(w): manifest[f"locked_trees_p{i}_{w}h"] for i, w in enumerate(windows, 1)},
+              "thresholds": [thresholds.get("thr_p1", thresholds.get("thr_p1_cal_0p8_fa_wk")),
+                             thresholds.get("thr_p2", thresholds.get("thr_p2_cal_1p5_fa_wk"))],
+              "preprocessors": preprocessor_names, "split_spec": manifest.get("rolling_split", {"fold_train_end": [.40, .475, .55], "calibration": [.55, .70]}),
+              "alarm": {"debounce_steps": 2, "cooldown_hours": 12, "escalation": True}, "schema_version": 1}
+    if windows != [6, 24]:
+        config["horizons_hours"] = windows
+    return config
 
 
 def bundle_config(directory):
@@ -55,7 +62,7 @@ def bounds(data_dir):
     return load_tool_time_bounds(Path(data_dir) / "manifest.json")
 
 
-def read_tool(data_dir, tool, bound, fraction, audit):
+def read_tool(data_dir, tool, bound, fraction, audit, label_window_hours=12):
     """장비별 허용 시각 이전 행만 읽고, 원천·고장 기록 모두 경계를 지켰는지 확인한다."""
     cut = bound[0] + fraction * (bound[1] - bound[0])
     # 정답·고장까지 남은 시간 열은 원천 입력으로 읽지 않는다.
@@ -69,7 +76,7 @@ def read_tool(data_dir, tool, bound, fraction, audit):
     audit.append({"tool": tool, "read_fraction_exclusive": fraction, "cut_time": cut, "max_loaded_time": max_time,
                   "max_loaded_fault_time": float(faults.time.max()) if len(faults) else None, "rows": len(frame), "passed": True})
     etch = frame.loc[frame[SHUTTER_COLUMN] == 1, "time"].to_numpy(dtype=float)
-    events = load_fault_events(tool, etching_times=etch, faults_df=faults)
+    events = load_fault_events(tool, etching_times=etch, faults_df=faults, label_window_hours=label_window_hours)
     return frame, events
 
 
@@ -87,6 +94,7 @@ def prepare_operations(data_dir, active_bundle, state_dir):
     state = FileStorageAdapter(state_dir)
     state.path("cache").mkdir(parents=True, exist_ok=True)
     tool_bounds = bounds(data_dir)
+    label_window = max(map(int, bundle_config(active_bundle)["family_weights"]))
     active_pp = load_preprocessors(active_bundle)
     candidate_pp = [FeaturePreprocessor(ref_frac=r) for r in RETRAIN_REFS]
     active_frames = [[] for _ in range(3)]
@@ -94,7 +102,7 @@ def prepare_operations(data_dir, active_bundle, state_dir):
     audit, fit_audit = [], []
     for tool, bound in sorted(tool_bounds.items()):
         print(f"prepare <80% {tool}", flush=True)
-        raw, events = read_tool(data_dir, tool, bound, .80, audit)
+        raw, events = read_tool(data_dir, tool, bound, .80, audit, label_window_hours=label_window)
         etch = raw.loc[raw[SHUTTER_COLUMN] == 1].reset_index(drop=True)
         ev = events.event_time.to_numpy(dtype=float)
         for i, ref in enumerate(RETRAIN_REFS):
@@ -106,7 +114,8 @@ def prepare_operations(data_dir, active_bundle, state_dir):
             fit_audit.append({"tool": tool, "fold": i + 1, "reference_end_fraction": ref, "fit_end_time": float(end),
                               "holdout_start": bound[0] + .8 * (bound[1] - bound[0]), "purge_hours": 72,
                               "reference_rows": candidate_pp[i].tool_stats[tool].n_reference_rows})
-            frame = compute_core_features_for_tool(tool, raw, events, candidate_pp[i], include_labels=True)
+            cp_candidate = build_checkpoint_times(raw.time.to_numpy(dtype=float), ev, label_window_hours=label_window)
+            frame = compute_core_features_for_tool(tool, raw, events, candidate_pp[i], checkpoint_times=cp_candidate, include_labels=True)
             candidate_frames[i].append(frame)
             # Existing production preprocessing is used unmodified.
             cp = operational_checkpoints(raw, events, bound[0] + .8 * (bound[1] - bound[0]))
@@ -130,12 +139,13 @@ def extend_operations_tail(data_dir, active_bundle, state_dir):
     if audit.get("operations_include_unmatured_tail"):
         return
     pp = load_preprocessors(active_bundle)
+    label_window = max(map(int, bundle_config(active_bundle)["family_weights"]))
     additions = [[] for _ in range(3)]
     existing = [pq.read_table(state.path(f"cache/active_ops_fold{i+1}.parquet")).to_pandas() for i in range(3)]
     tail_reads = []
     for tool, b in sorted(bounds(data_dir).items()):
         print(f"resume operating tail <80% {tool}", flush=True)
-        raw, events = read_tool(data_dir, tool, b, .8, tail_reads)
+        raw, events = read_tool(data_dir, tool, b, .8, tail_reads, label_window_hours=label_window)
         cut = b[0] + .8 * (b[1] - b[0])
         cp = operational_checkpoints(raw, events, cut)
         for i in range(3):
@@ -189,7 +199,7 @@ def train_expanded(data_dir, active_bundle, state_dir):
     """확장 후보를 각 폴드의 과거 구간으로 학습한다. 활성 동결 모델은 덮어쓰지 않는다."""
     state = FileStorageAdapter(state_dir)
     original = COREEnsembleModel.load(active_bundle)
-    models = {w: {family: [] for family in FAMILIES} for w in (6, 24)}
+    models = {w: {family: [] for family in FAMILIES} for w in original.horizons}
     rows = []
     for i, ref in enumerate(RETRAIN_REFS):
         # 정답도 해당 폴드의 종료 시각에서 자른다. 이후 고장을 학습에 끌어오지 않는다.
@@ -201,7 +211,7 @@ def train_expanded(data_dir, active_bundle, state_dir):
         train = pd.concat(parts, ignore_index=True)
         if train.empty:
             raise ValueError("Empty expanding training fold")
-        for w in (6, 24):
+        for w in original.horizons:
             for family in FAMILIES:
                 trees = int(original.locked_trees_by_w[w][family])
                 print(f"fit fold={i+1} horizon={w} family={family} trees={trees} rows={len(train)}", flush=True)
@@ -239,7 +249,9 @@ def set_thresholds(bundle, thresholds):
     store = FileStorageAdapter(bundle)
     manifest = store.read_json("final_ensemble_manifest.json")
     manifest["model_name"] = "cooling_early_warning"
+    manifest["thresholds"]["thr_p1"] = float(thresholds[0])
     manifest["thresholds"]["thr_p1_cal_0p8_fa_wk"] = float(thresholds[0])
+    manifest["thresholds"]["thr_p2"] = float(thresholds[1])
     manifest["thresholds"]["thr_p2_cal_1p5_fa_wk"] = float(thresholds[1])
     config = public_config(manifest, [p.name for p in sorted((bundle / "preprocessors").glob("*.json"))])
     manifest["config_fingerprint"] = fingerprint(config)
@@ -255,14 +267,16 @@ def prepare_future(data_dir, bundles, state_dir):
         if tree_sha(bundle) != freeze["artifacts"][name]:
             raise ValueError("Frozen model was altered before future evaluation")
     pp = {name: load_preprocessors(bundle) for name, bundle in bundles.items()}
+    windows = {name: max(map(int, bundle_config(bundle)["family_weights"])) for name, bundle in bundles.items()}
     frames = {name: [[] for _ in range(3)] for name in bundles}
     audit = []
     for tool, b in sorted(bounds(data_dir).items()):
         print(f"shadow future {tool}", flush=True)
-        raw, events = read_tool(data_dir, tool, b, 1., audit)
+        raw, events = read_tool(data_dir, tool, b, 1., audit, label_window_hours=max(windows.values()))
         for name in bundles:
             for i in range(3):
-                frame = compute_core_features_for_tool(tool, raw, events, pp[name][i], include_labels=True)
+                cp = build_checkpoint_times(raw.time.to_numpy(dtype=float), events.event_time.to_numpy(dtype=float), label_window_hours=windows[name])
+                frame = compute_core_features_for_tool(tool, raw, events, pp[name][i], checkpoint_times=cp, include_labels=True)
                 frames[name][i].append(subset(frame, {tool: b}, .8, None, purge=0))
         del raw, events
         gc.collect()

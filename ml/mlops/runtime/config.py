@@ -11,7 +11,7 @@ PROCESSED_DIR = DATA_DIR / 'processed'
 FAULTS_PATH = INTERIM_DIR / 'faults.parquet'
 INTERIM_MANIFEST_PATH = INTERIM_DIR / 'manifest.json'
 OUTPUTS_DIR = Path(os.environ.get('MLOPS_STATE_DIR', 'demo_runs'))
-FINAL_MODELS_DIR = Path(os.environ.get('WAFERS_MODELS_DIR', OUTPUTS_DIR / 'models'))
+FINAL_MODELS_DIR = Path(os.environ.get("WAFERS_MODELS_DIR", OUTPUTS_DIR / "models_3h12h"))
 PREPROCESSORS_DIR = Path(os.environ.get('WAFERS_PREPROCESSORS_DIR', FINAL_MODELS_DIR / 'preprocessors'))
 FOLD_CACHE_DIR = OUTPUTS_DIR / 'fold_cache'
 TIME_COLUMN = 'time'
@@ -62,18 +62,28 @@ CAL_START_FRAC = 0.55
 CAL_END_FRAC = 0.7
 TEST_START_FRAC = 0.7
 SPLIT_PURGE_HOURS = 72.0
-LABEL_WINDOW_HOURS = 24.0
+P1_WINDOW_HOURS = 3
+P2_WINDOW_HOURS = 12
+LABEL_WINDOW_HOURS = 12.0
 NORMAL_MIN_HOURS = 48.0
 BUFFER_MAX_HOURS = 72.0
 NO_FUTURE_FAULT_HOURS = 1000000000.0
 TRAIN_STRIDE_STEPS = 6
 RANDOM_SEED = 42
 EXCLUDED_TOOL = '03M02'
-DEFAULT_THR_P1 = 0.180233
-DEFAULT_THR_P2 = 0.273669
-DEFAULT_CAL_FA_P1 = 0.8
-DEFAULT_CAL_FA_P2 = 1.5
-OPERATING_POINT_PRESETS: dict[str, dict[str, float]] = {'FA_0.5': {'p1_fa_target': 0.2667, 'p2_fa_target': 0.5, 'thr_p1': 0.30272, 'thr_p2': 0.48506}, 'FA_1.0': {'p1_fa_target': 0.5333, 'p2_fa_target': 1.0, 'thr_p1': 0.22713, 'thr_p2': 0.3717}, 'FA_1.5': {'p1_fa_target': 0.8, 'p2_fa_target': 1.5, 'thr_p1': 0.180233, 'thr_p2': 0.273669}, 'FA_2.0': {'p1_fa_target': 1.0667, 'p2_fa_target': 2.0, 'thr_p1': 0.14406, 'thr_p2': 0.20475}, 'FA_2.5': {'p1_fa_target': 1.3333, 'p2_fa_target': 2.5, 'thr_p1': 0.10974, 'thr_p2': 0.15329}, 'FA_3.0': {'p1_fa_target': 1.6, 'p2_fa_target': 3.0, 'thr_p1': 0.08943, 'thr_p2': 0.10218}, 'FA_4.0': {'p1_fa_target': 2.1333, 'p2_fa_target': 4.0, 'thr_p1': 0.05821, 'thr_p2': 0.06018}}
+DEFAULT_THR_P1 = 0.081336
+DEFAULT_THR_P2 = 0.127950
+DEFAULT_CAL_FA_P1 = 1.0667
+DEFAULT_CAL_FA_P2 = 2.0
+OPERATING_POINT_PRESETS: dict[str, dict[str, float]] = {
+    'FA_0.5': {'p1_fa_target': 0.2667, 'p2_fa_target': 0.5, 'thr_p1': 0.187072, 'thr_p2': 0.369806},
+    'FA_1.0': {'p1_fa_target': 0.5333, 'p2_fa_target': 1.0, 'thr_p1': 0.12876, 'thr_p2': 0.268384},
+    'FA_1.5': {'p1_fa_target': 0.8, 'p2_fa_target': 1.5, 'thr_p1': 0.099131, 'thr_p2': 0.177334},
+    'FA_2.0': {'p1_fa_target': 1.0667, 'p2_fa_target': 2.0, 'thr_p1': 0.081336, 'thr_p2': 0.12795},
+    'FA_2.5': {'p1_fa_target': 1.3333, 'p2_fa_target': 2.5, 'thr_p1': 0.05817, 'thr_p2': 0.09107},
+    'FA_3.0': {'p1_fa_target': 1.6, 'p2_fa_target': 3.0, 'thr_p1': 0.044841, 'thr_p2': 0.05912},
+    'FA_4.0': {'p1_fa_target': 2.1333, 'p2_fa_target': 4.0, 'thr_p1': 0.030246, 'thr_p2': 0.031813},
+}
 ALARM_DEBOUNCE_STEPS = 2
 ALARM_COOLDOWN_HOURS = 12.0
 DEBOUNCE_MAX_STEP_GAP_SEC = CHECKPOINT_MINUTES * 60.0 * 1.5
