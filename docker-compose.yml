@@ -10,6 +10,9 @@ services:
     environment:
       # 컨테이너 안에서 DB 주소는 localhost 가 아니라 서비스 이름 'db' (포트는 항상 5432)
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # 모델 버전 전환(POST /api/v1/models/{버전}/activate) 허용 여부·토큰. 미설정 시 false → POST 는 403
+      MLOPS_CONTROL_ENABLED: ${MLOPS_CONTROL_ENABLED:-false}
+      MLOPS_CONTROL_TOKEN: ${MLOPS_CONTROL_TOKEN:-}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:

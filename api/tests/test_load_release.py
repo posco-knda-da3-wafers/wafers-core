@@ -126,15 +126,6 @@ def test_all_rejects_missing_parent(tmp_path, inputs):
         lr.release_order(out)
 
 
-def test_all_refuses_multiple_versions_until_api_composition(tmp_path, inputs):
-    out = tmp_path / "rel"
-    make(out, inputs, "v1.0", status="active")
-    make(out, inputs, "v1.1", parent_version="v1.0")
-    assert lr.SINGLE_VERSION_GUARD  # 5단계(API 합성 조회) 후 False 로 바꾸면 이 테스트도 정리
-    with pytest.raises(lr.ReleaseError, match="한 버전만"):
-        lr.load_all(out, conninfo="postgresql://invalid")  # DB 접속 전에 거부
-
-
 def test_archive_is_deterministic_and_rooted_at_version(tmp_path, inputs):
     root = make(tmp_path / "rel", inputs, "v1.0")
     first = archive_release(root, tmp_path / "dist1")

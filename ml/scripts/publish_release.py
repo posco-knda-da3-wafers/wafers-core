@@ -35,13 +35,12 @@ def main() -> int:
     p.add_argument("--replace-asset", action="store_true", help="github: 같은 태그에 다른 파일이 있으면 교체")
     p.add_argument("--ref", default=None, help="github: 워크플로를 실행할 브랜치 (기본: 기본 브랜치)")
     p.add_argument("--compose-file", action="append", default=[], help="local: docker compose -f 파일 (여러 번 가능)")
-    p.add_argument("--allow-multiple", action="store_true", help="local: [임시] 두 번째 버전 적재 허용")
     a = p.parse_args()
 
     try:
         if a.target == "local":
             publish_local(a.version, REPO, dry_run=a.dry_run, force=a.force, actor=f"local:{getpass.getuser()}",
-                          compose_files=a.compose_file, allow_multiple=a.allow_multiple)
+                          compose_files=a.compose_file)
             return 0
         uploaded = upload_release(a.version, REPO, replace_asset=a.replace_asset)
         print(json.dumps(uploaded, ensure_ascii=False), flush=True)

@@ -4,18 +4,21 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.composition import SHOWN_ALARMS_CTE
 from app.database import get_db
 from app.fleet_state import fetch_tool_states, resolve_as_of
 from app.schemas import FleetCounts, FleetSummary
 
 router = APIRouter(prefix="/api/fleet", tags=["fleet"])
 
-# 설비 수와 무관한 전체 경보 건수 (한 설비에 경보가 여러 건 활성일 수 있음)
-ALARM_COUNTS_SQL = text("""
+# 설비 수와 무관한 전체 경보 건수 (한 설비에 경보가 여러 건 활성일 수 있음).
+# 그 시각에 활성이던 버전의 경보만 센다(운영 이력 합성, app.composition)
+ALARM_COUNTS_SQL = text(f"""
+WITH {SHOWN_ALARMS_CTE}
 SELECT
-    count(*) FILTER (WHERE fired_sec <= :as_of AND active_until_sec > :as_of) AS active,
+    count(*) FILTER (WHERE fired_sec <= :as_of AND until_sec > :as_of) AS active,
     count(*) FILTER (WHERE fired_sec >  :as_of - 86400 AND fired_sec <= :as_of) AS last_24h
-FROM alarms
+FROM shown_alarms
 """)
 
 

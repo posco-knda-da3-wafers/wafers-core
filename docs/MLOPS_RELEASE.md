@@ -45,7 +45,6 @@ outputs/releases/<버전>/
 - **정비 기록 재연결**: 재적재 시 그 버전 경보에 달린 정비 기록은 (설비, 발령 시각, 등급, 도메인)이 같은 새 경보로 다시 연결.
 - **교대 기록**: `deployments` 를 `model_deployments` 에 끼워 넣는다. 덮고 있던 구간은 그 시각에서 잘리고, 그 뒤 기존 교대는 유지. 그 버전 예측이 없는 시각부터는 활성화할 수 없다. 같은 설비 구간 겹침은 DB 제약(EXCLUDE)이 막는다.
 - **버전 일치**: CSV 의 `model_version` 값이 릴리스 버전과 다르면 거부.
-- **[임시] 단일 버전**: API 버전 합성 조회(5단계) 전까지는 DB 에 예측 버전이 둘 이상이 되는 적재를 거부 (`SINGLE_VERSION_GUARD`, `--allow-multiple` 로 무시).
 
 ## 만들기 · 적재하기
 
@@ -93,3 +92,23 @@ JOIN model_deployments d
 WHERE p.tool_id = '01M01'
 ORDER BY p.checkpoint_sec;
 ```
+
+API 는 모두 이 합성 조회를 쓴다 (`api/app/composition.py`):
+
+| API | 버전 관련 응답 |
+|---|---|
+| `GET /api/tools`, `/api/fleet/summary` | 설비별 `model_version`(그 시각 활성 버전). 경보는 그 버전 구간에서 발령된 것만, 유지 종료는 교대 시각에서 잘림 |
+| `GET /api/tools/{설비}/predictions` | 점마다 `model_version`, `thr_p1`·`thr_p2` 는 오른쪽 끝(as_of) 시점 버전 값, `threshold_segments` 는 구간별 기준선 |
+| `GET /api/v1/models?replay_minutes=` | 버전별 지표·판정·`active_tools`·`available_tools`·`can_activate`·`can_rollback`·`requires_force`·`blocked_reason` |
+| `GET /api/v1/ops/kpi?replay_minutes=` | 재생 시각 활성 버전의 판정 지표 + 직전 24시간 표시 예측 신선도 |
+
+## 버전 전환 (`POST /api/v1/models/{버전}/activate`)
+
+본문 `{"replay_minutes": 1234, "reason": "...", "force": false}` (모두 선택), 헤더 `X-MLOps-Token`. 서버 `.env` 의 `MLOPS_CONTROL_ENABLED=true` 일 때만 동작.
+
+- 재생 시각 **다음 순간부터** 새 버전 (재생 시각 체크포인트까지는 기존 버전). 설비별로 그 이후 교대 계획은 지우고, 덮고 있던 구간은 전환 시각에서 끝낸 뒤 `source=manual` 구간을 연다.
+- 재생 시각까지 그 버전 예측이 없는 설비(=아직 학습 전)는 건너뛴다. 전환할 설비가 하나도 없으면 409 `model_not_available_at_replay` (미래 모델 금지).
+- 판정 `promote` 이거나 이전에 운영된 버전(롤백)이면 바로 전환. 그 외는 409 `promotion_gate_rejected` → `force: true` + `reason` 필수 (없으면 422).
+- 이미 그 버전이면 409 `already_active`. 등록 안 된 버전은 409 `model_version_not_registered`.
+- `models.status` 는 전환한 버전이 `active`, 직전 `active` 는 `archived`. `model_events` 에 `manual_activate` / `rollback` 과 설비 목록·전환 시각이 남는다.
+- 적재기와 같은 advisory lock 으로 직렬화된다.

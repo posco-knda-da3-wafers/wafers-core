@@ -44,7 +44,7 @@ jobs:
           cache-dependency-path: api/requirements.txt
 
       - name: 테스트 의존성 설치
-        run: pip install -r api/requirements.txt pytest
+        run: pip install -r api/requirements.txt pytest httpx
 
       - name: pytest
         run: python -m pytest api/tests -q
@@ -83,6 +83,12 @@ jobs:
             SELECT 'deployments', count(*) FROM model_deployments WHERE model_version = 'ci_dummy_v1.0'
             UNION ALL SELECT 'escalation_parent_ok', count(*) FROM alarms c JOIN alarms p ON p.id = c.parent_id
                       WHERE c.is_escalation AND p.model_version = c.model_version;"
+
+      # 버전 3개 운영 이력 합성·전환 API (같은 DB 서버에 임시 DB 를 만들어 쓰고 지움)
+      - name: DB 통합 테스트 (버전 합성·전환·롤백)
+        env:
+          WAFERS_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+        run: python -m pytest api/tests/test_model_switch_db.py -q
 
       - name: API 스모크 (summary, tools 200)
         run: |

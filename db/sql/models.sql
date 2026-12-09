@@ -4,7 +4,7 @@
 --
 -- 버전 하나 = 학습 산출물 묶음(모델 18개 + 전처리기 + manifest) 하나. 모델 파일은 DB가 아니라
 -- EC2 디스크(outputs/releases/<버전>/)에 두고, 여기에는 경로를 찾을 정보·SHA-256·임계값·성능 지표·판정만 보관한다.
--- "언제 어느 버전이 활성이었나"는 시각 기준이라 model_deployments(009)가 담당한다. is_active 는 API 전환 전까지만 쓰는 임시 호환 컬럼.
+-- "언제 어느 버전이 활성이었나"는 시각 기준이라 model_deployments(009)가 담당한다.
 BEGIN;
 
 -- 재실행용 삭제. CASCADE 는 자식 테이블들의 FK 제약만 함께 지운다(각 자식 파일이 테이블을 다시 만든다)
@@ -38,11 +38,10 @@ CREATE TABLE models (
   gate                jsonb,                                                      -- 승격 판정 결과 {verdict, checks, fa_cap, min_events}
   trigger             jsonb,                                                      -- 재학습 사유 {status, reasons, psi_max, weekly_fa_history}
   release_tag         text,                                                       -- GitHub Release 태그 (model-<버전>)
-  is_active           boolean          NOT NULL DEFAULT false,                    -- [임시 호환] API 가 model_deployments 로 전환되면 제거
   created_at          timestamptz      NOT NULL DEFAULT now()
 );
 
--- 최신 운영 버전은 하나뿐이다
+-- 최신 운영 버전(가장 최근에 승격·전환된 버전)은 하나뿐이다. 시각별 활성 버전은 model_deployments 가 정한다
 CREATE UNIQUE INDEX models_single_active ON models ((true)) WHERE status = 'active';
 
 COMMIT;

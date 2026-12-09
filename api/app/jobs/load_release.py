@@ -20,7 +20,6 @@
 - 경보 번호: CSV 의 경보 번호는 버전 안에서만 유일하므로 전역 id 로 바꿔 넣는다(parent_id·alarm_causes·alarm_state 함께 변환).
 - 정비 기록: 다시 적재할 때 그 버전 경보에 달린 정비 기록은 (설비, 발령 시각, 등급, 도메인)이 같은 새 경보로 다시 연결한다.
 - 교대 기록: release.json 의 활성 시작 시각을 model_deployments 에 끼워 넣는다(그 시각 이후의 다른 교대는 유지).
-- [임시] 단일 버전: API 버전 합성 조회(5단계) 전까지는 예측 버전이 둘 이상이 되는 적재를 거부한다(SINGLE_VERSION_GUARD).
 """
 from __future__ import annotations
 
@@ -45,9 +44,6 @@ MAPPING_FILE = "bundle/feature_subsystem_mapping_18.csv"
 VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 STATUSES = {"candidate", "active", "archived", "rejected", "approved"}
 LOCK_KEY = 7_042_018  # pg_advisory_xact_lock 키: 적재기끼리 동시에 돌지 않게 직렬화
-# [임시] API 가 model_deployments 로 버전을 골라 보여 주기(5단계) 전까지는 DB 에 예측 버전이 하나만 있어야 한다.
-# 5단계가 끝나면 False 로 바꾼다.
-SINGLE_VERSION_GUARD = True
 
 # CSV 별 기대 컬럼 (04_export_for_db.py 출력 순서). model_version 은 있으면 검사만 하고 값은 릴리스 버전을 쓴다.
 DATA_FILES = {
@@ -296,19 +292,19 @@ def _upsert_model(cur, root: Path, meta: dict, digest: str, existing, force: boo
         raise ReleaseError(f"parent_version {parent} 이 등록돼 있지 않습니다 (먼저 적재하세요)")
     if meta["status"] == "active":
         # 최신 운영 버전은 하나뿐이다(models_single_active). 기존 활성 버전은 교체됨으로 바꾼다.
-        cur.execute("""UPDATE models SET status = 'archived', is_active = false
+        cur.execute("""UPDATE models SET status = 'archived'
                        WHERE status = 'active' AND model_version <> %s""", (version,))
     window = meta.get("eval_window")
     cur.execute("""
         INSERT INTO models (model_version, model_name, p1_hours, p2_hours, thr_p1, thr_p2, debounce_steps,
                             cooldown_hours, config_fingerprint, artifact_sha256, manifest, status, cycle,
                             parent_version, available_from_frac, eval_window, metrics, gate, trigger,
-                            release_tag, is_active)
+                            release_tag)
         VALUES (%(model_version)s, %(model_name)s, %(p1_hours)s, %(p2_hours)s, %(thr_p1)s, %(thr_p2)s,
                 %(debounce_steps)s, %(cooldown_hours)s, %(config_fingerprint)s, %(artifact_sha256)s,
                 %(manifest)s::jsonb, %(status)s, %(cycle)s, %(parent_version)s, %(available_from_frac)s,
                 %(eval_window)s::numrange, %(metrics)s::jsonb, %(gate)s::jsonb, %(trigger)s::jsonb,
-                %(release_tag)s, %(is_active)s)
+                %(release_tag)s)
         ON CONFLICT (model_version) DO UPDATE SET
             model_name = EXCLUDED.model_name, p1_hours = EXCLUDED.p1_hours, p2_hours = EXCLUDED.p2_hours,
             thr_p1 = EXCLUDED.thr_p1, thr_p2 = EXCLUDED.thr_p2, debounce_steps = EXCLUDED.debounce_steps,
@@ -317,14 +313,14 @@ def _upsert_model(cur, root: Path, meta: dict, digest: str, existing, force: boo
             cycle = EXCLUDED.cycle, parent_version = EXCLUDED.parent_version,
             available_from_frac = EXCLUDED.available_from_frac, eval_window = EXCLUDED.eval_window,
             metrics = EXCLUDED.metrics, gate = EXCLUDED.gate, trigger = EXCLUDED.trigger,
-            release_tag = EXCLUDED.release_tag, is_active = EXCLUDED.is_active""", {
+            release_tag = EXCLUDED.release_tag""", {
         **fields, "model_version": version, "artifact_sha256": digest, "manifest": json.dumps(manifest),
         "status": meta["status"], "cycle": int(meta.get("cycle", 0)), "parent_version": parent,
         "available_from_frac": float(meta["available_from_frac"]),
         "eval_window": f"[{window[0]},{window[1]})" if window else None,
         "metrics": json.dumps(meta.get("metrics") or {}), "gate": json.dumps(meta["gate"]) if meta.get("gate") else None,
         "trigger": json.dumps(meta["trigger"]) if meta.get("trigger") else None,
-        "release_tag": meta.get("release_tag"), "is_active": meta["status"] == "active",
+        "release_tag": meta.get("release_tag"),
     })
     return existing is None
 
@@ -472,18 +468,8 @@ def connect(conninfo: str | None = None, wait_seconds: float = 0) -> psycopg.Con
             time.sleep(2)
 
 
-def _check_single_version(cur, version: str) -> None:
-    """[임시] API 가 아직 버전 합성 조회(5단계)를 하지 않아, 예측이 두 버전 이상이면 화면에 행이 중복된다."""
-    others = [r[0] for r in cur.execute(
-        "SELECT DISTINCT model_version FROM predictions WHERE model_version <> %s LIMIT 5", (version,)).fetchall()]
-    if others:
-        raise ReleaseError(f"DB 에 다른 버전({others})의 예측이 이미 있습니다. API 버전 합성 조회 전까지는 한 버전만 둘 수 있습니다 "
-                           "(--allow-multiple 로 무시, 화면 행 중복 주의)")
-
-
 def load_release(root: Path | str, *, dry_run: bool = False, force: bool = False, actor: str = "pipeline",
-                 conninfo: str | None = None, allow_multiple: bool = not SINGLE_VERSION_GUARD,
-                 wait_seconds: float = 0) -> dict:
+                 conninfo: str | None = None, wait_seconds: float = 0) -> dict:
     """릴리스 폴더 하나를 검증하고 적재한다. 결과 요약(dict)을 돌려준다. 실패하면 ReleaseError 또는 DB 오류."""
     root = Path(root).resolve()
     if not root.is_dir():
@@ -498,8 +484,6 @@ def load_release(root: Path | str, *, dry_run: bool = False, force: bool = False
 
     with connect(conninfo, wait_seconds) as conn, conn.cursor() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
-        if not allow_multiple:
-            _check_single_version(cur, version)
         existing = cur.execute("SELECT artifact_sha256 FROM models WHERE model_version = %s FOR UPDATE",
                                (version,)).fetchone()
         removed = _remove_version_data(cur, version) if existing is not None else {}
@@ -564,7 +548,7 @@ def release_order(root: Path | str) -> list[Path]:
 
 
 def load_all(root: Path | str, *, dry_run: bool = False, force: bool = False, actor: str = "pipeline",
-             if_empty: bool = False, allow_multiple: bool = not SINGLE_VERSION_GUARD, wait_seconds: float = 0,
+             if_empty: bool = False, wait_seconds: float = 0,
              conninfo: str | None = None) -> dict:
     """root 아래 모든 릴리스를 부모 먼저 순서로 적재한다 (DB 재초기화 후 복원용). 릴리스마다 한 트랜잭션.
 
@@ -584,12 +568,9 @@ def load_all(root: Path | str, *, dry_run: bool = False, force: bool = False, ac
             verify_checksums(d)
             check_headers(d)
         return {"mode": "all", "dry_run": True, "order": versions, "loaded": []}
-    if len(order) > 1 and not allow_multiple:
-        raise ReleaseError(f"릴리스가 {len(order)}개입니다({versions}). API 버전 합성 조회 전까지는 한 버전만 적재할 수 있습니다 "
-                           "(--allow-multiple 로 무시)")
     loaded = []
     for d in order:
-        s = load_release(d, force=force, actor=actor, conninfo=conninfo, allow_multiple=allow_multiple)
+        s = load_release(d, force=force, actor=actor, conninfo=conninfo)
         loaded.append({"model_version": s["model_version"], "counts": s["counts"], "deployments": s["deployments"]})
     return {"mode": "all", "order": versions, "loaded": loaded}
 
@@ -602,19 +583,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--if-empty", action="store_true", help="--all 과 함께: models 가 비어 있을 때만 적재")
     parser.add_argument("--dry-run", action="store_true", help="검증·적재를 끝까지 해 보고 되돌린다 (DB 변화 없음)")
     parser.add_argument("--force", action="store_true", help="같은 버전 이름의 다른 모델 묶음으로 교체를 허용")
-    parser.add_argument("--allow-multiple", action="store_true",
-                        help="[임시] 예측 버전이 둘 이상이 되는 적재 허용 (API 합성 조회 전에는 화면 행 중복)")
     parser.add_argument("--wait-db", type=float, default=0, metavar="초", help="DB 접속 실패를 이 시간 동안 재시도")
     parser.add_argument("--actor", default=os.environ.get("MLOPS_ACTOR", "pipeline"), help="감사 이력에 남길 실행 주체")
     args = parser.parse_args(argv)
-    allow_multiple = args.allow_multiple or not SINGLE_VERSION_GUARD
     try:
         if args.all:
             summary = load_all(args.release_dir, dry_run=args.dry_run, force=args.force, actor=args.actor,
-                               if_empty=args.if_empty, allow_multiple=allow_multiple, wait_seconds=args.wait_db)
+                               if_empty=args.if_empty, wait_seconds=args.wait_db)
         else:
             summary = load_release(args.release_dir, dry_run=args.dry_run, force=args.force, actor=args.actor,
-                                   allow_multiple=allow_multiple, wait_seconds=args.wait_db)
+                                   wait_seconds=args.wait_db)
     except ReleaseError as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2

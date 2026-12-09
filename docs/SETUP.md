@@ -103,7 +103,7 @@ docker compose exec -T api python -m app.jobs.load_release --all /app/releases -
 
 - 로컬 DB 는 메모리(tmpfs)라 `db` 컨테이너를 다시 띄울 때마다 적재 명령을 다시 실행합니다.
 - 버전 하나만 시험 적재: `python ml/scripts/publish_release.py --version <버전> --target local --dry-run`
-- [임시] API 버전 합성 조회 전까지 DB 에는 한 버전만 둘 수 있습니다. `outputs/releases/` 에 릴리스가 둘 이상이면 `--all` 이 거부합니다.
+- 여러 버전을 함께 적재해도 화면은 시각별 활성 버전 값만 이어 붙여 보여 줍니다(`model_deployments`).
 
 ## 5. API 테스트
 

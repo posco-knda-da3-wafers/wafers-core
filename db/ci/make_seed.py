@@ -4,7 +4,7 @@ init SQL 은 빈 테이블만 만들고, 모델 버전 데이터는 릴리스 �
 CI 에서는 이 스크립트로 릴리스를 만든 뒤 DB·API 를 띄우고 적재기를 실행한다:
     docker compose exec -T api python -m app.jobs.load_release --all /app/releases --if-empty --wait-db 120
 
-- status=active, 설비별 첫 예측부터 활성 → /api/tools 의 임계값(models.is_active)과 그래프가 채워진다
+- status=active, 설비별 첫 예측부터 활성 → /api/tools 의 그래프·임계값이 채워진다
 - 경보 431건(421번은 1번의 승격 경보), 경보마다 원인 2행, 설비별 경보 상태 20행, 피처 매핑 2행
 
 로컬 실제 릴리스를 덮어쓰지 않도록 이미 있으면 건너뛴다(--force 로 다시 만들기).

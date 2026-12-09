@@ -84,7 +84,7 @@ JOIN model_deployments d
 WHERE p.tool_id = :tool_id AND p.checkpoint_sec BETWEEN :from AND :to;
 ```
 
-> **임시 단계**: API 는 아직 버전 합성 조회를 하지 않아(5단계 예정) 예측 버전이 둘 이상이면 화면 행이 중복됩니다. 그래서 적재기는 당분간 **DB 에 한 버전만** 허용합니다(`SINGLE_VERSION_GUARD`, `--allow-multiple` 로 무시). `models.is_active`도 그때까지만 쓰는 호환 컬럼입니다.
+API(`/api/tools`, `/api/fleet/summary`, 그래프·경보 마커·기준선)는 모두 이 합성 조회를 씁니다(`api/app/composition.py`). 전환은 `POST /api/v1/models/{버전}/activate` 가 재생 시각부터 `model_deployments` 를 바꿉니다.
 
 ---
 

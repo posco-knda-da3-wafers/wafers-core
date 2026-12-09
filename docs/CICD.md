@@ -65,18 +65,11 @@ python ml/scripts/publish_release.py --version <버전>             # 실제 적
 - `deploy.yml` 과 같은 동시 실행 그룹(`deploy-prod`)이라 배포와 겹치지 않습니다.
 - 접속 키는 GitHub Secrets 에만 있습니다. 실행 기록(누가·언제·어떤 버전)은 Actions 이력과 DB `model_events`(`actor=gh:<계정>`)에 남습니다.
 - 수동 실행 입력: `version`, `dry_run`(기본 true), `force`(같은 버전 이름에 다른 모델 묶음 교체).
-- [임시] API 버전 합성 조회(5단계) 전까지 적재기는 DB 에 **한 버전만** 허용합니다. 다른 버전이 있으면 시험 적재 단계에서 거부됩니다.
 
 ### 첫 도입 순서 (시드 → 릴리스 전환, 1회)
 1. 로컬에서 기준 버전 릴리스를 만들고 업로드만 해 둡니다: `python ml/scripts/publish_release.py --version <기준 버전> --no-load`
 2. 이 변경을 main 에 머지하고 **Deploy 를 `reset_db` 로 수동 실행**합니다 (스키마가 바뀌어 필수). EC2 에 릴리스가 아직 없으므로 DB 는 빈 상태로 뜹니다.
 3. **Load model** 을 `version=<기준 버전>`, `dry_run=true` 로 실행해 확인한 뒤 `dry_run=false` 로 다시 실행합니다. 2~3 사이에는 대시보드가 비어 있습니다.
-
-### [임시] 기준 버전 바꾸기 (5단계 전, 한 버전만 허용되는 동안)
-적재기가 DB 에 한 버전만 허용하므로 Load model 로 다른 버전을 올리면 거부됩니다. 기준 버전을 통째로 바꿀 때는:
-1. EC2 에서 이전 릴리스 폴더를 지웁니다: `rm -rf $APP_DIR/outputs/releases/<이전 버전>`
-2. Deploy 를 `reset_db` 로 실행합니다 (백업 후 빈 DB, 남은 릴리스가 없으면 빈 상태로 뜸).
-3. Load model 로 새 기준 버전을 적재합니다.
 
 ## 백업 복구
 롤백은 코드만 되돌립니다. 재초기화로 지운 데이터는 백업 파일로 직접 복구합니다.

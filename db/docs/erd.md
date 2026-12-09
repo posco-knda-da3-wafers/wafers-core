@@ -133,7 +133,6 @@ erDiagram
         jsonb gate
         jsonb trigger
         text release_tag
-        boolean is_active "임시 호환"
         timestamptz created_at
     }
 

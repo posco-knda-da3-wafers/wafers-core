@@ -56,7 +56,7 @@ def release_notes(meta: dict) -> str:
 
 
 def publish_local(version: str, repo_root: Path, *, dry_run: bool = False, force: bool = False,
-                  actor: str = "local", compose_files: list[str] | None = None, allow_multiple: bool = False) -> None:
+                  actor: str = "local", compose_files: list[str] | None = None) -> None:
     """로컬 compose 의 api 컨테이너에서 적재 (EC2 워크플로가 실행하는 것과 같은 명령)."""
     verify_release(repo_root / "outputs/releases" / version)
     cmd = ["docker", "compose"]
@@ -67,8 +67,6 @@ def publish_local(version: str, repo_root: Path, *, dry_run: bool = False, force
         cmd.append("--dry-run")
     if force:
         cmd.append("--force")
-    if allow_multiple:
-        cmd.append("--allow-multiple")
     _run(cmd, cwd=repo_root)
 
 

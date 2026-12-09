@@ -11,7 +11,7 @@ app.include_router(fleet.router)
 app.include_router(tools.router)
 app.include_router(alarms.router)
 app.include_router(maintenance.router)
-app.include_router(mlops.router)  # 기존 API에 파일 기반 MLOps 경로 3종을 추가한다.
+app.include_router(mlops.router)  # 모델 버전 목록·운영 지표·버전 전환 (DB 레지스트리)
 
 
 @app.get("/health")
