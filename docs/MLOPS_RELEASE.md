@@ -46,6 +46,29 @@ outputs/releases/<버전>/
 - **교대 기록**: `deployments` 를 `model_deployments` 에 끼워 넣는다. 덮고 있던 구간은 그 시각에서 잘리고, 그 뒤 기존 교대는 유지. 그 버전 예측이 없는 시각부터는 활성화할 수 없다. 같은 설비 구간 겹침은 DB 제약(EXCLUDE)이 막는다.
 - **버전 일치**: CSV 의 `model_version` 값이 릴리스 버전과 다르면 거부.
 
+## 재학습 사이클로 후보 릴리스 만들기 (`ml/scripts/run_cycles.py`)
+
+기준 릴리스(이미 DB 에 있는 버전)를 챔피언으로 두고 데이터 유입을 재생한다. 경계는 `ml/mlops/cycles.py` 의 `CYCLE_BOUNDARIES`.
+
+```bash
+python ml/scripts/run_cycles.py --base-release outputs/releases/d0_unweighted_v1.0                      # 기본 .70/.80/.90/1.0
+python ml/scripts/run_cycles.py --base-release outputs/releases/d0_unweighted_v1.0 --boundaries 0.70,0.80,1.0   # 1사이클
+```
+
+| 경계 | 하는 일 |
+|---|---|
+| T=.80 | [.70,.80) 운영 감시(사유 기록) → .80 이전만으로 v1.1 학습(폴드 끝 .60/.675/.75, 보정 [.75,.80)) |
+| [.80,.90) | 챔피언 vs v1.1 그림자 평가 (.90 까지만 읽음, 끝 직전 max(예측 구간,48h) 제외) |
+| T=.90 | 판정: 승격이면 v1.1 `status=active` + 설비별 .90 부터 `deployments`, 아니면 `rejected`. 같은 방식으로 v1.2 학습 |
+| 1.0 | v1.2 판정: 이후 운영 구간이 없어 `approved`/`rejected` 기록만 (화면에서 수동 전환은 가능) |
+
+- 오경보 예산(FA/주)은 **기준 번들의 보정 목표**를 그대로 쓴다(`thr_p2_cal_1p5_fa_wk` → 1.5, 키가 없으면 2.0). 후보 임계값 보정과 게이트 상한에 같은 값이 쓰여, 챔피언과 같은 운영점에서 비교된다. `--fa-cap` 으로 바꿀 수 있다.
+- 게이트: FA ≤ 예산(20·19대), 재현율·F2 비퇴행(20·19대, 둘 중 하나라도 떨어지면 hold), 무결성, **평가 고장 30건 미만이면 hold**. 사유는 `gate.reason`.
+- 무결성에 포함: 입력 품질, 확률 유한, 결정성, 상태기계 일치, 학습 경계 감사, 판정 단계 읽기 범위, **챔피언 평가 예측 = DB 예측**.
+- DB 적재 CSV(T~100%)는 판정을 `cycle<k>/verdict.json` 으로 남긴 뒤에만 계산하고, `04_export_for_db.export_frames_for_db` 결과가 파이프라인 예측과 같은지 대조한다.
+- 중간 산출물: `outputs/mlops_runs/<기준>_<경계>_fa<예산>/` (`plan.json`, `cycle<k>/{candidate,export,training_audit.json,verdict.json,done.json}`, `summary.json`). 같은 폴더로 다시 실행하면 끝난 사이클은 건너뛴다.
+- 버전 이름은 기준의 `vX.Y` 를 사이클마다 하나씩 올린다(`d0_unweighted_v1.0` → `v1.1`, `v1.2`). 부모는 재학습 시점의 챔피언.
+
 ## 만들기 · 적재하기
 
 ```bash

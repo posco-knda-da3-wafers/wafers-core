@@ -21,6 +21,36 @@ def integrated_fa(frame, state, exclude_tool=None):
     return {"false_positives": count, "normal_tool_weeks": weeks, "fa_per_tool_week": count / weeks if weeks else None}
 
 
+def weekly_integrated_fa(frame, state, starts, week_seconds=7 * 86400):
+    """설비별 시작 시각 starts[tool] 부터 7일 단위로 묶은 '닫힌 주'의 통합 FA/주 목록.
+
+    마지막 주가 7일을 다 채우지 못하면 버린다(진행 중인 주는 판단에 쓰지 않는다).
+    monitor_drift(weekly_fa_history=...) 의 3주 연속 초과 규칙에 넘긴다.
+    """
+    tools = frame.tool.astype(str).to_numpy()
+    times = frame.checkpoint_time.to_numpy(dtype=float)
+    week = np.full(len(frame), -1, dtype=np.int64)
+    closed = None
+    for tool, start in starts.items():
+        m = tools == tool
+        if not m.any():
+            continue
+        week[m] = np.floor((times[m] - start) / week_seconds).astype(np.int64)
+        full = int(np.floor((times[m].max() - start) / week_seconds))  # 마지막(미완) 주 번호
+        closed = full if closed is None else min(closed, full)
+    normal = fresh_mask(frame) & (frame[HOURS_COOL].fillna(NO_FUTURE_FAULT_HOURS).to_numpy() >= NORMAL_MIN_HOURS)
+    disp = state["dispatches_df"]
+    fired = np.zeros(len(frame), dtype=bool)
+    if len(disp):
+        fired[disp.row_idx.to_numpy(dtype=int)] = True
+    history = []
+    for w in range(closed or 0):
+        in_week = week == w
+        weeks = float((normal & in_week).sum() / 1008)
+        history.append(float((fired & normal & in_week).sum()) / weeks if weeks else float("nan"))
+    return history
+
+
 def evaluate(frame, predictions, thresholds, window_hours=12):
     state = alarm_run(frame, predictions, thresholds)
     output, events = {}, {}
