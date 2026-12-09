@@ -47,6 +47,83 @@ def test_postgres_registry_mapping_keeps_core_required_fields():
     assert row["is_active"] is False
 
 
+@pytest.mark.parametrize("windows", [(3, 12), (6, 24)])
+def test_manifest_track_loading_and_registry_mapping(tmp_path, monkeypatch, windows):
+    """새 구간과 기존 구간 모두 실제 트랙 키·임계값으로 예측하고 DB 메타데이터를 만든다."""
+    from types import SimpleNamespace
+    from mlops.runtime import model as runtime_model
+    from mlops.pipeline import public_config, set_thresholds
+
+    files = {f"p{i}_{w}h": {f: [f"p{i}_{w}h_{f}"] for f in runtime_model.FAMILIES}
+             for i, w in enumerate(windows, 1)}
+    manifest = {"features": list(CORE_FEATURES), "fold_weights": [1.], "model_files": files,
+                "thresholds": {"thr_p1_cal_0p8_fa_wk": .2, "thr_p2_cal_1p5_fa_wk": .3}}
+    for i, w in enumerate(windows, 1):
+        manifest[f"fam_weights_p{i}_{w}h"] = dict.fromkeys(runtime_model.FAMILIES, 1.)
+        manifest[f"locked_trees_p{i}_{w}h"] = dict.fromkeys(runtime_model.FAMILIES, 25)
+    if windows == (3, 12):
+        manifest["horizons_hours"] = list(windows)
+        manifest["thresholds"].update(thr_p1=.081336, thr_p2=.127950)
+    store = FileStorageAdapter(tmp_path)
+    store.write_json("final_ensemble_manifest.json", manifest)
+    monkeypatch.setattr(runtime_model, "load_native_model", lambda family, path: SimpleNamespace(
+        predict_proba=lambda x: np.full(len(x), .25 if path.name.startswith("p1_") else .75)))
+    model = runtime_model.COREEnsembleModel.load(tmp_path)
+    assert model.horizons == windows
+    assert model.thr_p1 == (.081336 if windows == (3, 12) else .2)
+    result = model.predict_proba([np.zeros((2, 18), dtype=np.float32)])
+    np.testing.assert_allclose(result["p1_prob"], .25)
+    np.testing.assert_allclose(result["p2_prob"], .75)
+    config = public_config(manifest, [])
+    assert ("horizons_hours" in config) == (windows == (3, 12))
+    row = PostgresStorageAdapter.registry_row({"model_version": "test", "config": config,
+          "config_fingerprint": fingerprint(config), "artifact_uri": "models/test"})
+    assert row["fam_weights_p1_json"] == manifest[f"fam_weights_p1_{windows[0]}h"]
+    assert row["fam_weights_p2_json"] == manifest[f"fam_weights_p2_{windows[1]}h"]
+    set_thresholds(tmp_path, (.11, .22))
+    updated = store.read_json("final_ensemble_manifest.json")["thresholds"]
+    assert updated["thr_p1"] == updated["thr_p1_cal_0p8_fa_wk"] == .11
+    assert updated["thr_p2"] == updated["thr_p2_cal_1p5_fa_wk"] == .22
+    manifest["horizons_hours"] = [1, 2]
+    store.write_json("final_ensemble_manifest.json", manifest)
+    with pytest.raises(ValueError, match="horizons"):
+        runtime_model.COREEnsembleModel.load(tmp_path)
+
+
+def test_checkpoint_grid_preserves_legacy_prediction_boundary():
+    """예측 구간만 바꿔도 센서 이력 24시간과 기존 모델의 관측 종료 경계는 유지한다."""
+    from mlops.runtime.data import build_checkpoint_times
+    rows = np.array([0., 100 * 3600.])
+    new = build_checkpoint_times(rows, np.array([]))
+    old = build_checkpoint_times(rows, np.array([]), label_window_hours=24)
+    assert new[0] == old[0] == 24 * 3600
+    assert new[-1] - old[-1] == 12 * 3600
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_demo_smoke_test_path_supports_repository_and_portable_layout(tmp_path, nested):
+    from mlops.demo import smoke_test_path
+    module = tmp_path / "ml/mlops/demo.py"
+    expected = tmp_path / ("ml/tests/test_mlops_smoke.py" if nested else "tests/test_mlops_smoke.py")
+    expected.parent.mkdir(parents=True)
+    expected.touch()
+    assert smoke_test_path(module) == expected
+
+
+@pytest.mark.parametrize("windows,recall,f2,fa,count", [((3, 12), .731, .562, 1.68, 171), ((6, 24), .703, .629, 1.07, 175)])
+def test_offline_benchmark_and_summary_are_horizon_aware(windows, recall, f2, fa, count):
+    from mlops.policy import offline_benchmark, benchmark_for_report, benchmark_label
+    from mlops.demo import summary
+    benchmark = offline_benchmark(windows)
+    assert (benchmark["recall"], benchmark["f2"], benchmark["fa_per_week"], benchmark["observable_events"]) == (recall, f2, fa, count)
+    assert benchmark_for_report({"shadow": {"v1.0": {"metrics": {"20_tools": {"eval_window_h": windows[1]}}}}}) == benchmark
+    report = {"benchmark_scope": benchmark, "shadow": {}, "drift": {"status": "warning"},
+              "decision": {"gate_verdict": "hold", "rollback_drill": {}, "active_after_rollback_drill": "v1.0"},
+              "verification": {"external_paths_unchanged": True}}
+    text = summary(report)
+    assert benchmark_label(benchmark) in text and f"{windows[1]}h 관측 {count}건" in text
+
+
 def registry_fixture(tmp_path):
     source = tmp_path / "source"
     source.mkdir()

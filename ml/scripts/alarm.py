@@ -161,7 +161,7 @@ def debounce_alarms(
 
 class OperationalAlarmStateMachine:
     """
-    확정 운영 경보 상태머신 (P1 6h 긴급 + P2 24h 예방 + P1 승격):
+    확정 운영 경보 상태머신 (P1 3h 긴급 + P2 12h 예방 + P1 승격):
       - fresh(마지막 식각 <= 30분) & 2연속 디바운스(간격 <= 15분) 충족 시 발령 후보.
       - P1/P2 모두 비활성 상태에서 P1 충족 -> `P1_new` (p1/p2 12h active).
       - P1/P2 모두 비활성 상태에서 P2만 충족 -> `P2_new` (p2 12h active).
@@ -360,7 +360,7 @@ class OperationalAlarmStateMachine:
         p2_scores: np.ndarray,
         is_fresh: np.ndarray | None = None,
     ) -> dict:
-        """통합 P1(6h) + P2(24h) + P1 승격 배치 상태머신 실행 (증분 step과 100% 동일)."""
+        """통합 P1(3h) + P2(12h) + P1 승격 배치 상태머신 실행 (증분 step과 100% 동일)."""
         fr = fresh_mask(frame) if is_fresh is None else np.asarray(is_fresh, dtype=bool)
         deb_p1 = debounce_alarms(
             frame,

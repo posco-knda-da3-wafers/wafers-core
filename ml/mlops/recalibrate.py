@@ -4,7 +4,7 @@ from scipy.special import expit, logit
 from .evaluation import alarm_run, integrated_fa
 
 
-def recalibrate_thresholds(frame, predictions, initial=(.180233, .273669), fa_cap=1.5):
+def recalibrate_thresholds(frame, predictions, initial=(.081336, .127950), fa_cap=2.0):
     """주어진 운영 구간에서 오경보 예산을 만족하는 임계값 후보를 찾는다. 승격은 별도다."""
     # 두 임계값을 같은 로짓 이동량으로 바꾸는 사전 고정 경로다. 미래 평가로 고르지 않는다.
     shifts = np.linspace(-2., 5., 43)

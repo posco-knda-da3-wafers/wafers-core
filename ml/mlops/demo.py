@@ -22,7 +22,7 @@ from .evaluation import evaluate, state_machine_equivalence
 from .pipeline import (bundle_config, set_thresholds, prepare_operations, read_cached_folds, train_expanded,
                        prepare_future, predict, bounds, alignment_check, extend_operations_tail)
 from .runtime.config import CORE_FEATURES, CORE_SENSOR_FEATURES
-from .policy import OPERATIONAL_POLICY
+from .policy import OPERATIONAL_POLICY, offline_benchmark, benchmark_for_report, benchmark_label
 
 
 def clean_json(obj):
@@ -44,7 +44,7 @@ def parser(description):
     p.add_argument("--models-dir", type=Path, default=os.environ.get("MLOPS_MODELS_DIR"), required=not bool(os.environ.get("MLOPS_MODELS_DIR")))
     p.add_argument("--data-dir", type=Path, default=os.environ.get("MLOPS_DATA_DIR"), required=not bool(os.environ.get("MLOPS_DATA_DIR")))
     p.add_argument("--state-dir", type=Path, default=Path(os.environ.get("MLOPS_STATE_DIR", "demo_runs")))
-    p.add_argument("--fa-cap", type=float, default=1.5)
+    p.add_argument("--fa-cap", type=float, default=2.0)
     p.add_argument("--protect-dir", type=Path, action="append", default=[])
     p.add_argument("--resume", action="store_true", help="Resume only a prepared, pre-calibration interrupted run; never reopen a completed future evaluation")
     p.add_argument("--finalize-only", action="store_true", help="Rebuild reports from completed frozen evaluation evidence; never fit or retune")
@@ -117,7 +117,7 @@ def operations(args):
         raise ValueError("Input gate holds the experiment; active version remains unchanged")
     preds = predict(active, folds)
     initial = bundle_config(active)["thresholds"]
-    metrics, state, _ = evaluate(folds[0], preds, initial)
+    metrics, state, _ = evaluate(folds[0], preds, initial, window_hours=max(map(int, bundle_config(active)["family_weights"])))
     reference = read_cached_folds(args.state_dir, "active_ops", args.data_dir, .55, .70)
     # Monitor sensor-derived features, using the same persisted active normalizers.
     ref = make_reference(reference[0], list(CORE_SENSOR_FEATURES))
@@ -206,7 +206,7 @@ def shadow(args):
         repeated = preds if name == "recal" else predict(bundle, [f.iloc[:200].copy() for f in folds])
         determinism = True if name == "recal" else all(np.array_equal(preds[k][:200], repeated[k]) for k in preds)
         thresholds = bundle_config(bundle)["thresholds"]
-        metrics, state, events = evaluate(folds[0], preds, thresholds)
+        metrics, state, events = evaluate(folds[0], preds, thresholds, window_hours=max(map(int, bundle_config(bundle)["family_weights"])))
         # Full stream incremental/batch equality, including gaps and escalations.
         state_ok = state_machine_equivalence(folds[0], preds, thresholds)
         integrity = {"input": q["decision"] == "pass", "probabilities": all(np.isfinite(v).all() for v in preds.values()),
@@ -269,7 +269,7 @@ def promotion_and_rollback(args, results):
 
 
 def summary(report):
-    lines = ["# 운영 MLOps 재학습·복구 실증", "", "고정 오프라인 기준(70~100%): 재현율 70.3%, F2 0.629, 오경보 1.07/주. 이 기준을 이번 실증 수치로 대체하지 않습니다.",
+    lines = ["# 운영 MLOps 재학습·복구 실증", "", benchmark_label(benchmark_for_report(report)) + ". 이 기준을 이번 실증 수치로 대체하지 않습니다.",
              "", "이번 실증은 70~80% 누적 운영 후 80~100% 미래 구간을 평가합니다. 이 미래 구간은 이번 학습·보정에 사용되지 않았지만, 과거 오프라인 기준에는 포함됐습니다.",
              "", "| 모델 | 20대 재현율 | F2 | FA/주 | 출동/일 | 19대 재현율 | F2 | FA/주 |", "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for version, r in report["shadow"].items():
@@ -278,7 +278,7 @@ def summary(report):
     lines += ["", f"운영 모니터 상태: {report['drift']['status']}. 승격 판단: {report['decision']['gate_verdict']}.",
               f"롤백 훈련: {report['decision']['rollback_drill']}. 최종 활성 버전: {report['decision']['active_after_rollback_drill']}.",
               "", "학습은 60/67.5/75% 확장 창, 보정은 75~80%에서만 수행했고 각 경계에 72시간 제거 구간을 적용했습니다. 트리 수와 앙상블 가중치는 기존 운영 설정으로 고정했습니다.",
-              "", "80% 경계 직전 72시간은 라벨 확정 대기 구간입니다. 마지막 24시간은 관측 종료로 인해 평가 체크포인트에서 제외합니다. 고압 규칙은 별도 영역이며 본 승격 평가는 냉각손실 통합 경보입니다.",
+              "", "80% 경계 직전 72시간은 라벨 확정 대기 구간입니다. 관측 종료 직전의 모델별 예측 구간은 평가 체크포인트에서 제외합니다. 고압 규칙은 별도 영역이며 본 승격 평가는 냉각손실 통합 경보입니다.",
               "", "섀도 경보는 외부 발송 없이 버전별 CSV에만 기록했습니다. DB 어댑터는 명시적 연결 대기 골격이며 실제 저장은 파일 어댑터가 담당합니다.",
               "", "로컬 감사 로그는 추가 기록과 해시 체인으로 변경을 탐지합니다. 운영 적용 시 접근 권한과 외부 로그 보관을 함께 구성해야 합니다."]
     if report.get("threshold_recalibration_noop"):
@@ -333,7 +333,7 @@ def finalize_saved(args):
                     "future_reads": store.read_json("future_read_audit.json"), "audit_chain_verified": decision["audit_chain_verified"]}
     store.write_json("rolling_verification.json", verification)
     noop = bool(np.allclose(result["v1.0"]["thresholds"], result["v1.0-recal"]["thresholds"], rtol=0, atol=1e-12))
-    report = {"benchmark_scope": prereg["fixed_offline_benchmark"], "operational_scope": {"operations": [.70, .80], "future": [.80, 1.], "current_training_and_calibration_never_use_future": True, "historically_part_of_offline_test": True},
+    report = {"benchmark_scope": benchmark_for_report({"shadow": result}, prereg.get("horizons_hours")), "operational_scope": {"operations": [.70, .80], "future": [.80, 1.], "current_training_and_calibration_never_use_future": True, "historically_part_of_offline_test": True},
               "drift": store.read_json("drift_report.json"), "shadow": result, "decision": decision, "threshold_recalibration_noop": noop,
               "completion_status": ("completed" if all(per_root.values()) else "completed_with_acknowledged_concurrent_changes") if not unacknowledged and same_frozen else "evaluation_complete_with_integrity_alert",
               "operational_policy": OPERATIONAL_POLICY,
@@ -344,6 +344,13 @@ def finalize_saved(args):
     if not same_frozen or unacknowledged:
         raise AssertionError("Integrity alert retained in completed evaluation reports; no external files were reverted")
     return report
+
+
+def smoke_test_path(module_path=None):
+    """저장소의 ml/tests를 우선하고, 독립 패키지의 tests 배치도 지원한다."""
+    module = Path(module_path or __file__).resolve()
+    preferred = module.parents[1] / "tests/test_mlops_smoke.py"
+    return preferred if preferred.is_file() else module.parents[2] / "tests/test_mlops_smoke.py"
 
 
 def run(args):
@@ -364,10 +371,11 @@ def run(args):
     else:
         preserved = snapshot(roots)
         store.write_json("source_preservation_before.json", preserved)
+    windows = sorted(map(int, bundle_config(args.models_dir)["family_weights"]))
     prereg = {"train_fold_end": [.60, .675, .75], "calibration": [.75, .80], "operations": [.70, .80], "future": [.80, 1.],
-              "purge_hours": 72, "families": ["lgb", "xgb", "cat"], "horizons_hours": [6, 24], "features": list(CORE_FEATURES),
+              "purge_hours": 72, "families": ["lgb", "xgb", "cat"], "horizons_hours": windows, "features": list(CORE_FEATURES),
               "hp_policy": "Production tree counts, weights and strong regularization frozen; no holdout search", "threshold_policy": "43 pre-fixed common logit shifts plus disabled endpoint; maximize budget utilization under cap", "fa_cap": args.fa_cap,
-              "promotion_priority": ["v1.1", "v1.0-recal"], "fixed_offline_benchmark": {"range": [.70, 1.], "recall": .703, "f2": .629, "fa_per_week": 1.07}}
+              "promotion_priority": ["v1.1", "v1.0-recal"], "fixed_offline_benchmark": offline_benchmark(windows)}
     store.write_json("preregistration.json", prereg)
     if not args.resume:
         seed(args.models_dir, args.state_dir)
@@ -380,7 +388,7 @@ def run(args):
     test_tmp = (package_root / ".pytest_tmp").resolve()
     if not test_tmp.is_relative_to(package_root.resolve()):
         raise ValueError("Test temporary directory must remain inside the package")
-    subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", str(package_root / "tests/test_mlops_smoke.py"),
+    subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", str(smoke_test_path()),
                     f"--basetemp={test_tmp}", f"--junitxml={store.path('pytest_results.xml')}"], cwd=package_root, check=True)
     report = finalize_saved(args)
     print(json.dumps(clean_json({"gate": decision, "metrics": {k: v["metrics"] for k, v in result.items()}}), ensure_ascii=True), flush=True)

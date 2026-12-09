@@ -13,6 +13,7 @@ from typing import Any
 
 from .registry import ModelRegistry
 from .storage import fingerprint
+from .policy import benchmark_for_report, benchmark_label
 
 DEFAULT_EXPERIMENT = "wafers-cooling-loss-mlops"
 DEFAULT_REGISTERED_MODEL = "wafers-cooling-loss-18f"
@@ -80,13 +81,16 @@ def _read_json_optional(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _version_note(version: str, status: str, gate_verdict: str, metrics_20: dict[str, Any], metrics_19: dict[str, Any]) -> str:
+def _version_note(version: str, status: str, gate_verdict: str, metrics_20: dict[str, Any], metrics_19: dict[str, Any],
+                  benchmark=None, recalibration_noop=None) -> str:
     if version == "v1.0":
         role = "기준 모델 (동결 18피처 3-GBDT × 3폴드)"
     elif version == "v1.0-recal":
-        role = "임계값 재보정 후보 (이동값 0 · 기존과 동등 · 전환→원본 SHA 롤백 훈련용)"
+        detail = ("기존과 같은 임계값 · 개선 입증 아님" if recalibration_noop is True else
+                  "임계값 재보정 적용" if recalibration_noop is False else "동일 임계값 여부 확인 필요")
+        role = f"임계값 재보정 후보 ({detail})"
     elif version == "v1.1":
-        role = "확장 재학습 후보 (재현율·F2 하락으로 4대 승격 게이트 거절)"
+        role = "확장 재학습 후보 (4대 승격 게이트로 판단)"
     else:
         role = "등록 모델 버전"
     rec20 = _finite(metrics_20.get("event_coverage_rate"))
@@ -103,7 +107,7 @@ def _version_note(version: str, status: str, gate_verdict: str, metrics_20: dict
         lines.append(f"- 80~100% 미래 평가 (20대): 재현율 `{rec20*100:.1f}%` · F2 `{f2_20:.3f}` · 주간 오경보 `{fa20:.3f}/주`")
     if rec19 is not None and f2_19 is not None and fa19 is not None:
         lines.append(f"- 80~100% 미래 평가 (19대, 03M02 제외): 재현율 `{rec19*100:.1f}%` · F2 `{f2_19:.3f}` · 주간 오경보 `{fa19:.3f}/주`")
-    lines.append("- 참고: 고정 오프라인 기준(70~100%, 불변)은 재현율 70.3% · F2 0.629 · 주간 오경보 1.07/주")
+    lines.append("- 참고: " + benchmark_label(benchmark or benchmark_for_report({})))
     return "\n".join(lines)
 
 
@@ -314,9 +318,17 @@ def sync_state_to_mlflow(
         shadow_entry = report.get("shadow", {}).get(version, {})
         gate = shadow_entry.get("gate") if isinstance(shadow_entry.get("gate"), dict) else None
         gate_verdict = gate["verdict"] if gate and "verdict" in gate else ("baseline" if version == "v1.0" else "unverified")
+        benchmark = benchmark_for_report(report, record.get("config", {}).get("horizons_hours"))
+        eval_scope = "80~100% 운영 재생 평가 · " + benchmark_label(benchmark)
+        note = _version_note(version, status, gate_verdict, shadow_entry.get("metrics", {}).get("20_tools", {}),
+                             shadow_entry.get("metrics", {}).get("19_tools", {}), benchmark,
+                             report.get("threshold_recalibration_noop"))
 
         existing = _find_existing_run(client, experiment_id, sync_key)
         if existing is not None and not replace:
+            # 과거 미러의 설명도 현재 구간에 맞추되 실행·모델 버전은 중복 생성하지 않는다.
+            client.set_tag(existing.info.run_id, "wafers.eval_scope", eval_scope)
+            client.set_tag(existing.info.run_id, "mlflow.note.content", note)
             mv_num = None
             if register_models and tracking_uri.startswith(("sqlite:", "http:", "https:", "postgresql:")):
                 mv_num = _register_or_reuse_version(
@@ -345,10 +357,6 @@ def sync_state_to_mlflow(
         if existing is not None and replace:
             client.delete_run(existing.info.run_id)
 
-        metrics_20 = shadow_entry.get("metrics", {}).get("20_tools", {})
-        metrics_19 = shadow_entry.get("metrics", {}).get("19_tools", {})
-        note = _version_note(version, status, gate_verdict, metrics_20, metrics_19)
-
         tags = {
             "wafers.model_version": version,
             "wafers.config_fingerprint": cfg_fp,
@@ -357,7 +365,7 @@ def sync_state_to_mlflow(
             "wafers.gate_verdict": gate_verdict,
             "wafers.monitor_status": str(drift.get("status", "unknown")),
             "wafers.sync_key": sync_key,
-            "wafers.eval_scope": "80~100% rolling simulation (offline 70~100% benchmark: recall 70.3%, F2 0.629, FA 1.07/wk)",
+            "wafers.eval_scope": eval_scope,
             "mlflow.note.content": note,
         }
         params = _build_params(record, report, gate)

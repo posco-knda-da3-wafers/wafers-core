@@ -19,11 +19,11 @@ mlflow = pytest.importorskip("mlflow")
 from mlflow.tracking import MlflowClient  # noqa: E402
 
 
-def _make_fixture_state(root: Path) -> Path:
+def _make_fixture_state(root: Path, horizons=(6, 24)) -> Path:
     artifact = root / "fixture_model"
     artifact.mkdir(parents=True)
     (artifact / "final_ensemble_manifest.json").write_text(json.dumps({"model_name": "cooling_early_warning"}), encoding="utf-8")
-    (artifact / "p1_6h_lgb_fold1.txt").write_text("fixture", encoding="utf-8")
+    (artifact / f"p1_{horizons[0]}h_lgb_fold1.txt").write_text("fixture", encoding="utf-8")
 
     registry = ModelRegistry(root / "registry")
     active_m = {
@@ -36,9 +36,11 @@ def _make_fixture_state(root: Path) -> Path:
     }
     integrity = {"input": True, "probabilities": True, "state_machine": True, "determinism": True}
     shadow = {}
+    initial = [0.081336, 0.127950] if horizons == (3, 12) else [0.180233, 0.273669]
+    recalibrated = [v + .01 for v in initial] if horizons == (3, 12) else initial
     for version, metrics, thresholds in (
-        ("v1.0", active_m, [0.180233, 0.273669]),
-        ("v1.0-recal", active_m, [0.180233, 0.273669]),
+        ("v1.0", active_m, initial),
+        ("v1.0-recal", active_m, recalibrated),
         ("v1.1", rejected_m, [0.234794, 0.344624]),
     ):
         cfg = {
@@ -50,6 +52,8 @@ def _make_fixture_state(root: Path) -> Path:
             "split_spec": {"calibration": [0.55, 0.7], "fold_train_end": [0.4, 0.475, 0.55]},
             "version_tag": version,
         }
+        if horizons == (3, 12):
+            cfg["horizons_hours"] = list(horizons)
         registry.register(version, artifact, cfg, fingerprint(cfg))
         shadow[version] = {"metrics": metrics, "integrity": integrity, "thresholds": thresholds}
         if version != "v1.0":
@@ -62,6 +66,7 @@ def _make_fixture_state(root: Path) -> Path:
                 "operational_scope": {"operations": [0.7, 0.8], "future": [0.8, 1.0]},
                 "decision": {"active_after_rollback_drill": "v1.0"},
                 "shadow": shadow,
+                "threshold_recalibration_noop": horizons == (6, 24),
             }
         ),
         encoding="utf-8",
@@ -82,8 +87,9 @@ def _make_fixture_state(root: Path) -> Path:
     return root
 
 
-def test_mlflow_sync_is_read_only_idempotent_and_registers_aliases(tmp_path: Path) -> None:
-    state_dir = _make_fixture_state(tmp_path / "state")
+@pytest.mark.parametrize("horizons", [(6, 24), (3, 12)])
+def test_mlflow_sync_is_read_only_idempotent_and_registers_aliases(tmp_path: Path, horizons) -> None:
+    state_dir = _make_fixture_state(tmp_path / "state", horizons)
     mlflow_dir = tmp_path / "mlflow_store"
     before = tree_sha(state_dir)
 
@@ -105,6 +111,13 @@ def test_mlflow_sync_is_read_only_idempotent_and_registers_aliases(tmp_path: Pat
     assert "ops_max_psi" not in runs["v1.1"].data.metrics
     assert runs["v1.1"].data.metrics["gate_passed"] == 0.0
     assert runs["v1.0-recal"].data.metrics["gate_passed"] == 1.0
+    label = "73.1%" if horizons == (3, 12) else "70.3%"
+    count = "12h 관측 171건" if horizons == (3, 12) else "24h 관측 175건"
+    assert label in runs["v1.0"].data.tags["wafers.eval_scope"]
+    assert count in runs["v1.0"].data.tags["mlflow.note.content"]
+    if horizons == (3, 12):
+        assert "임계값 재보정 적용" in runs["v1.0-recal"].data.tags["mlflow.note.content"]
+        assert "기존과 같은 임계값" not in runs["v1.0-recal"].data.tags["mlflow.note.content"]
 
     # Registered model aliases match active / approved / rejected states.
     active_mv = client.get_model_version_by_alias("test-wafers-model", "active")
@@ -122,4 +135,5 @@ def test_mlflow_sync_is_read_only_idempotent_and_registers_aliases(tmp_path: Pat
     assert all(r["action"] == "skipped_existing" for r in second["runs"])
     assert len(client.search_runs([first["experiment_id"]])) == 3
     assert len(client.search_model_versions("name = 'test-wafers-model'")) == 3
+    assert label in client.get_run(runs["v1.0"].info.run_id).data.tags["wafers.eval_scope"]
     assert tree_sha(state_dir) == before

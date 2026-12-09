@@ -5,11 +5,11 @@
 [무슨 일을 하나요?]
 - 저장된 최종 모델(18피처, 18개 파일)을 불러와 테스트 구간(각 장비 후반 70~100%)의 성능을 검증합니다.
 - 전체 20대와 `03M02` 제외 19대 각각에 대해 재현율(사건 커버율), 정밀도(출동 적중률), F2,
-  실제 주간 헛경보(FA/wk), 미탐 건수(미발령 + 늦은 발령)를 콘솔 표로 출력합니다.
+  실제 주간 오경보(FA/wk), 미탐 건수(미발령 + 늦은 발령)를 콘솔 표로 출력합니다.
 - `--with-ci` 옵션을 붙이면 장비 클러스터 부트스트랩 95% 신뢰구간(B=2,000)도 함께 계산합니다.
 
 [실행 전 준비]
-- `outputs/models/`: 학습 완료 모델 18개 + `preprocessors/` JSON 3개 (`wafers_model_v1.zip` 해제 또는 `01_train.py` 실행)
+- `outputs/models_3h12h/`: 학습 완료 모델 18개 + `preprocessors/` JSON 3개. 구형 모델은 `--models-dir outputs/models`로 읽습니다.
 - `outputs/fold_cache/`의 `ref_{0.400,0.475,0.550}.parquet` (없으면 `ml/data/interim/`에서 자동 계산 후 캐시 저장)
 
 [실행 방법] (저장소 루트 `wafers-core/`에서 실행)
@@ -127,9 +127,9 @@ def main() -> None:
         ("excl_03M02", base_df["tool"].astype(str).to_numpy() != EXCLUDED_TOOL),
     ]:
         for tname, win_h, sc, st_out, tdesc in [
-            ("P1_6h", 6, preds["p1_prob"], st_p1, f"P1>={thr_p1:.6f}"),
-            ("P2_24h", 24, preds["p2_prob"], st_p2, f"P2>={thr_p2:.6f}"),
-            ("P1_OR_P2", 24, None, st_comb, f"P1>={thr_p1:.6f} OR P2>={thr_p2:.6f}"),
+            (f"P1_{ens.horizons[0]}h", ens.horizons[0], preds["p1_prob"], st_p1, f"P1>={thr_p1:.6f}"),
+            (f"P2_{ens.horizons[1]}h", ens.horizons[1], preds["p2_prob"], st_p2, f"P2>={thr_p2:.6f}"),
+            ("P1_OR_P2", ens.horizons[1], None, st_comb, f"P1>={thr_p1:.6f} OR P2>={thr_p2:.6f}"),
         ]:
             summ, ev_df = evaluate_active_interval_track(
                 base_df, sc, st_out, window_hours=win_h, subset_name=sub_name,

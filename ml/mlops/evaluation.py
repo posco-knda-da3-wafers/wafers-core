@@ -21,12 +21,12 @@ def integrated_fa(frame, state, exclude_tool=None):
     return {"false_positives": count, "normal_tool_weeks": weeks, "fa_per_tool_week": count / weeks if weeks else None}
 
 
-def evaluate(frame, predictions, thresholds):
+def evaluate(frame, predictions, thresholds, window_hours=12):
     state = alarm_run(frame, predictions, thresholds)
     output, events = {}, {}
     for name, excluded in (("20_tools", None), ("19_tools", "03M02")):
         mask = None if excluded is None else frame.tool.astype(str).to_numpy() != excluded
-        summary, ev = evaluate_active_interval_track(frame, np.maximum(predictions["p1_prob"], predictions["p2_prob"]), state, tool_filter_mask=mask, subset_name=name)
+        summary, ev = evaluate_active_interval_track(frame, np.maximum(predictions["p1_prob"], predictions["p2_prob"]), state, window_hours=window_hours, tool_filter_mask=mask, subset_name=name)
         summary.pop("_hit_dispatch_ids", None)
         summary.update(integrated_fa(frame, state, excluded))
         output[name] = summary

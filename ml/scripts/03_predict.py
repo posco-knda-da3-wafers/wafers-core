@@ -3,12 +3,12 @@
 ==================================================================
 
 [무슨 일을 하나요?]
-- 저장된 최종 모델(18피처, 18개 파일)로 10분마다 6h 긴급(P1)·24h 예방(P2) 고장 확률을 예측합니다.
-- 운영 규칙(신선 가동 + 2회 연속 임계 초과 + 12시간 쿨다운 + 긴급 승격)을 적용해 실제 경보를 발령하고,
+- 저장된 모델(18피처, 18개 파일)로 10분마다 3h 긴급(P1)·12h 예방(P2) 고장 확률을 예측합니다.
+- 운영 규칙(최근 식각 기록 + 2회 연속 임계 초과 + 12시간 쿨다운 + 긴급 승격)을 적용해 실제 경보를 발령하고,
   각 경보마다 어떤 설비 부위·피처가 위험을 높였는지 근사 TreeSHAP 원인 진단을 함께 저장합니다.
 
 [실행 전 준비]
-- `outputs/models/`: 모델 18개 + `preprocessors/` JSON 3개 (`wafers_model_v1.zip` 해제 또는 `01_train.py` 실행)
+- `outputs/models_3h12h/`: 모델 18개 + `preprocessors/` JSON 3개. 구형 모델은 `--models-dir outputs/models`로 읽습니다.
 - 입력 데이터는 아래 **방법 1 또는 방법 2 중 하나**만 준비하면 됩니다. (※ 순서대로 실행하는 것이 아니라 선택입니다!)
 - 주의: 인자 없이 `python ml/scripts/03_predict.py`만 실행하면 필수 경로(`--out-dir`, 입력 경로) 누락 에러가 납니다.
 
@@ -22,14 +22,14 @@
 
 [어디에 무엇이 저장되나요?] (`--out-dir`로 지정한 폴더 안에 최대 3개 파일 생성)
   1) `predictions.parquet`: 10분 체크포인트별 전체 예측 결과
-     - `p1_prob`/`p2_prob`(6h/24h 확률), `p1_logit`/`p2_logit`(확률 변환 전 원점수, SHAP 검산용),
+     - `p1_prob`/`p2_prob`(저장된 P1/P2 구간 확률), `p1_logit`/`p2_logit`(확률 변환 전 원점수, SHAP 검산용),
        `is_fresh`(최근 30분 내 가동 여부), `r2_triggered`/`r4_triggered`(고압 재가동 규칙)
   2) `alarms.csv`: 2연속 초과 + 12h 쿨다운 규칙을 통과해 실제 발령된 경보 목록 (`alarm_id`, 등급, 발령 시각 등)
   3) `alarm_causes.json`: 발령 경보별 18피처 근사 TreeSHAP 기여도 + 6개 설비 부위·권장 점검 조치
      *(발령이 0건이거나 `--no-shap` 옵션을 주면 생성되지 않습니다.)*
 
 [다음 단계]
-- PostgreSQL DB에 적재할 CSV 4종이 필요하면 `python ml/scripts/04_export_for_db.py --out-dir outputs/db_export` 실행.
+- PostgreSQL DB에 적재할 CSV 4종이 필요하면 `python ml/scripts/04_export_for_db.py --out-dir outputs/db_export_3h12h` 실행.
 - 전체 산출물과 컬럼 설명은 `outputs/README.md`를 참고하세요.
 """
 from __future__ import annotations
@@ -210,7 +210,7 @@ def main() -> None:
     causes_all: list[dict] = []
     if not args.no_shap and len(disp_df) > 0:
         explainer = EnsembleTreeSHAPExplainer(ens)
-        for is_p1_flag, w_h, l_key in [(True, 6, "p1_logit"), (False, 24, "p2_logit")]:
+        for is_p1_flag, w_h, l_key in [(True, ens.horizons[0], "p1_logit"), (False, ens.horizons[1], "p2_logit")]:
             sub_d = disp_df[disp_df["is_p1"] == is_p1_flag]
             if len(sub_d) == 0:
                 continue
