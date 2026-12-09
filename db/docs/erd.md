@@ -1,6 +1,6 @@
 # DB ERD
 
-기준: `../sql/`의 `core.sql`, `predictions.sql`, `alarms.sql`, `alarm_causes.sql`, `alarm_state.sql`, `models.sql`, `feature_subsystem_mapping.sql`, `logs.sql` (docker-compose가 실행하는 초기화 스크립트). `double_precision`은 SQL의 `double precision`입니다.
+기준: `../sql/`의 `core.sql`, `models.sql`, `predictions.sql`, `alarms.sql`, `alarm_causes.sql`, `alarm_state.sql`, `feature_subsystem_mapping.sql`, `logs.sql`, `model_deployments.sql`, `model_events.sql` (docker-compose가 실행하는 초기화 스크립트). `double_precision`은 SQL의 `double precision`입니다.
 
 ```mermaid
 erDiagram
@@ -43,6 +43,7 @@ erDiagram
     }
 
     predictions {
+        varchar(64) model_version PK,FK
         varchar(5) tool_id PK,FK
         bigint checkpoint_sec PK
         timestamptz checkpoint_ts "generated: phm_ts(checkpoint_sec)"
@@ -58,6 +59,7 @@ erDiagram
 
     alarms {
         bigserial id PK
+        varchar(64) model_version FK
         varchar(5) tool_id FK
         bigint fired_sec
         timestamptz fired_ts "generated: phm_ts(fired_sec)"
@@ -98,6 +100,7 @@ erDiagram
 
     alarm_state {
         bigserial id PK
+        varchar(64) model_version FK
         varchar(5) tool_id FK
         bigint last_checkpoint_sec
         smallint p1_consec_count
@@ -112,14 +115,48 @@ erDiagram
     models {
         varchar(64) model_version PK
         text model_name
-        char(64) config_fingerprint UK
+        smallint p1_hours
+        smallint p2_hours
         double_precision thr_p1
         double_precision thr_p2
         smallint debounce_steps
         double_precision cooldown_hours
+        char(64) config_fingerprint
+        char(64) artifact_sha256 UK "nullable"
         jsonb manifest
-        boolean is_active
+        text status "candidate|active|archived|rejected|approved"
+        smallint cycle
+        varchar(64) parent_version FK "nullable"
+        double_precision available_from_frac "학습 컷 T"
+        numrange eval_window
+        jsonb metrics
+        jsonb gate
+        jsonb trigger
+        text release_tag
+        boolean is_active "임시 호환"
         timestamptz created_at
+    }
+
+    model_deployments {
+        bigserial id PK
+        varchar(5) tool_id FK
+        varchar(64) model_version FK
+        bigint from_sec
+        bigint to_sec "nullable = 계속 활성"
+        text source "seed|pipeline|manual"
+        text reason
+        timestamptz created_at
+    }
+
+    model_events {
+        bigserial id PK
+        timestamptz at
+        text action
+        varchar(64) model_version FK
+        varchar(64) from_version FK "nullable"
+        text reason
+        text actor
+        jsonb detail
     }
 
     feature_subsystem_mapping {
@@ -155,6 +192,13 @@ erDiagram
     alarms ||--o{ alarm_causes : "alarm_id"
     alarms o|--o{ alarm_state : "active_alarm_id"
     models ||--o{ feature_subsystem_mapping : "model_version"
+    models ||--o{ predictions : "model_version"
+    models ||--o{ alarms : "model_version"
+    models ||--o{ alarm_state : "model_version"
+    models ||--o{ model_deployments : "model_version"
+    models ||--o{ model_events : "model_version"
+    models o|--o{ models : "parent_version"
+    tools ||--o{ model_deployments : "tool_id"
     alarms o|--o{ maintenance_records : "alarm_id"
     feature_subsystem_mapping o|..o{ alarm_causes : "feature_name (logical)"
 ```
@@ -163,11 +207,13 @@ erDiagram
 
 - 실선은 실제 FK 제약, 점선은 **FK 제약이 없는 논리적 관계**입니다.
   - `alarm_causes.feature_name` → `feature_subsystem_mapping.feature_name`: 값으로만 대응합니다.
-- `maintenance_records.alarm_id` → `alarms.id` FK는 `core.sql`(001)이 `alarms`(003)보다 먼저 실행되므로 `alarms.sql` 끝에서 `ALTER TABLE`로 추가합니다.
+- `maintenance_records.alarm_id` → `alarms.id` FK는 `core.sql`(001)이 `alarms`(004)보다 먼저 실행되므로 `alarms.sql` 끝에서 `ALTER TABLE`로 추가합니다.
 - 관계 기호: `||` 필수 1, `o|` 선택 0..1, `o{` 0..N. `alarms.parent_id`, `alarm_state.active_alarm_id`, `maintenance_records.alarm_id`는 NULL을 허용합니다.
 - `tools.tool_id`(PHM 장비 코드 `'01M01'`~`'10M02'`)는 UNIQUE이며, 다른 테이블은 `tools.id`가 아니라 이 컬럼을 FK로 참조합니다.
-- 복합 PK: `predictions(tool_id, checkpoint_sec)`.
-- UNIQUE: `users.email`, `users.employee_number`, `models.config_fingerprint`, `feature_subsystem_mapping(model_version, feature_name)`, `feature_subsystem_mapping(model_version, feature_order)`.
-- CHECK: `models.thr_p1`·`thr_p2` 0~1, `debounce_steps > 0`, `cooldown_hours > 0`; `feature_subsystem_mapping.feature_order` 0~17, `feature_group IN ('history','sensor')`.
+- 복합 PK: `predictions(model_version, tool_id, checkpoint_sec)` (조회용 인덱스 `predictions_tool_time(tool_id, checkpoint_sec)`).
+- UNIQUE: `users.email`, `users.employee_number`, `models.artifact_sha256`, `models`의 `status='active'` 1개(부분 유니크 인덱스), `alarm_state(model_version, tool_id)`, `feature_subsystem_mapping(model_version, feature_name)`, `feature_subsystem_mapping(model_version, feature_order)`.
+- CHECK: `models.thr_p1`·`thr_p2` 0~1, `debounce_steps > 0`, `cooldown_hours > 0`, `p2_hours > p1_hours`, `status` 5종; `model_deployments.to_sec > from_sec`, `source` 3종; `model_events.action` 6종; `feature_subsystem_mapping.feature_order` 0~17, `feature_group IN ('history','sensor')`.
 - 생성 컬럼: `predictions.checkpoint_ts`, `alarms.fired_ts`, `alarms.active_until_ts`는 `phm_ts(*_sec)`(= `2000-01-01T00:00:00Z + sec`)로 자동 계산되는 합성 표시 시각입니다.
 - `logs`는 다른 테이블과 관계가 없는 원천 센서 로그 테이블입니다(인덱스 `logs_tool_ts(tool_id, ts)`). 센서 17개 컬럼은 다이어그램에서 `sensors` 한 줄로 줄였으며 전체 정의는 `logs.sql`을 참고하세요.
+- EXCLUDE: `model_deployments`는 같은 `tool_id`에서 `[from_sec, to_sec)` 구간이 겹칠 수 없습니다(`btree_gist`). 한 시각에 설비당 활성 버전은 하나입니다.
+- 운영 이력 합성: 화면은 `predictions`/`alarms`를 `model_deployments`와 조인해 각 시각에 활성이던 버전의 행만 씁니다. 조회 예시는 [../README.md](../README.md)의 "모델 버전 관리"를 참고하세요.

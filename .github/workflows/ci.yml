@@ -53,7 +53,7 @@ jobs:
       - name: DB 시드 더미 생성
         run: python db/ci/make_seed.py
 
-      - name: DB 기동 (init SQL 001~008 실행 + healthcheck 대기)
+      - name: DB 기동 (init SQL 001~010 실행 + healthcheck 대기)
         run: docker compose up -d --build --wait db
 
       - name: API 기동
@@ -69,9 +69,9 @@ jobs:
       - name: 고압 규칙 경보 회귀 확인
         run: |
           docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "
-            INSERT INTO alarms (tool_id, fired_sec, active_until_sec, alarm_domain, alarm_tier)
-            SELECT '01M01', max(checkpoint_sec) - 60, max(checkpoint_sec) + 43200, 'pressure_high_rule', 'PRESSURE_HIGH_R2'
-            FROM predictions;"
+            INSERT INTO alarms (model_version, tool_id, fired_sec, active_until_sec, alarm_domain, alarm_tier)
+            SELECT model_version, '01M01', max(checkpoint_sec) - 60, max(checkpoint_sec) + 43200, 'pressure_high_rule', 'PRESSURE_HIGH_R2'
+            FROM predictions GROUP BY model_version;"
           curl -fsS http://127.0.0.1:8000/api/tools | python -c "
           import json, sys
           tool = next(t for t in json.load(sys.stdin)['tools'] if t['tool_id'] == '01M01')

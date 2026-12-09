@@ -1,5 +1,6 @@
--- 경보 원인(SHAP 기여도) 테이블 + 시드. alarms(003_alarms.sql)에 FK가 있으므로 그 이후에 실행되어야 한다.
+-- 경보 원인(SHAP 기여도) 테이블 + 시드. alarms(004_alarms.sql)에 FK가 있으므로 그 이후에 실행되어야 한다.
 -- BEGIN~COMMIT으로 묶어 하나라도 실패하면 전부 취소된다.
+-- 모델 버전은 alarm_id 로 alarms.model_version 을 따라간다(경보 1건은 한 버전에만 속하므로 컬럼을 중복 저장하지 않음).
 BEGIN;
 
 -- 재실행용 삭제
