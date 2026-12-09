@@ -143,7 +143,7 @@ erDiagram
         varchar(64) model_version FK
         bigint from_sec
         bigint to_sec "nullable = 계속 활성"
-        text source "seed|pipeline|manual"
+        text source "pipeline|manual"
         text reason
         timestamptz created_at
     }

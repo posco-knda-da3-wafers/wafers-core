@@ -1,6 +1,7 @@
-# DB 스키마 · 시드 SQL (`db/`)
+# DB 스키마 SQL (`db/`)
 
-PostgreSQL 테이블 정의와 초기 데이터(시드)를 담은 SQL 파일 모음입니다.
+PostgreSQL 테이블 정의 SQL 파일 모음입니다. 고정 참조 데이터(설비 20대·고장 이력)만 SQL 안에 있고,
+**모델 버전 데이터(예측·경보·원인·경보 상태·피처 매핑)는 릴리스 적재기(`api/app/jobs/load_release.py`)가 넣습니다.**
 루트 `docker-compose.yml`의 `db` 서비스가 이 파일들을 `/docker-entrypoint-initdb.d/`에 마운트해 **DB 컨테이너가 처음 뜰 때 자동으로 실행**합니다.
 DB 데이터는 tmpfs(메모리)에 있으므로 컨테이너가 다시 뜰 때마다 빈 DB에서 전부 다시 만들어집니다.
 
@@ -13,16 +14,17 @@ db/
 ├── README.md
 ├── sql/
 │   ├── core.sql                       # tools, users, faults, maintenance_records (+ tools·faults 시드)
-│   ├── models.sql                     # models: 모델 버전 레지스트리 (학습 산출물 manifest JSON 적재)
-│   ├── predictions.sql                # phm_ts() 함수 + predictions (버전별, CSV 적재)
-│   ├── alarms.sql                     # alarms (버전별, CSV 적재)
-│   ├── alarm_causes.sql               # alarm_causes (값은 SQL 안에 포함, 버전은 alarm_id 로 따라감)
-│   ├── alarm_state.sql                # alarm_state (버전별, 값은 SQL 안에 포함)
-│   ├── feature_subsystem_mapping.sql  # feature_subsystem_mapping (값은 SQL 안에 포함)
+│   ├── models.sql                     # models: 모델 버전 레지스트리
+│   ├── predictions.sql                # phm_ts() 함수 + predictions (버전별)
+│   ├── alarms.sql                     # alarms (버전별)
+│   ├── alarm_causes.sql               # alarm_causes (버전은 alarm_id 로 따라감)
+│   ├── alarm_state.sql                # alarm_state (버전별)
+│   ├── feature_subsystem_mapping.sql  # feature_subsystem_mapping (버전별, 모델 묶음의 매핑 CSV)
 │   ├── logs.sql                       # logs (원천 센서 로그, 테이블만 생성)
 │   ├── model_deployments.sql          # model_deployments: 설비별 "언제 어느 버전이 활성"이었는지 (운영 이력)
 │   ├── model_events.sql               # model_events: 등록·판정·전환 감사 이력 (추가만)
 │   └── tools.sql                      # tools 단독 정의 (compose에 마운트되지 않음, core.sql과 같은 정의)
+├── ci/make_seed.py                    # CI 용 더미 모델 릴리스(outputs/releases/ci_dummy_v1.0) 생성
 └── docs/
     └── erd.md                         # 현재 스키마 ERD (Mermaid)
 ```
@@ -33,24 +35,28 @@ db/
 
 컨테이너 안 파일명 앞 번호가 실행 순서입니다. FK와 `phm_ts()` 함수 때문에 순서를 바꾸면 안 됩니다.
 
-| 순서 | 파일 | 만드는 테이블 | 필요한 외부 파일 | 선행 조건 |
-|---|---|---|---|---|
-| 001 | `core.sql` | tools, users, faults, maintenance_records | - | - |
-| 002 | `models.sql` | models | `outputs/models/final_ensemble_manifest.json` | - |
-| 003 | `predictions.sql` | predictions (+ `phm_ts()`) | `outputs/db_export/predictions.csv` | tools, models |
-| 004 | `alarms.sql` | alarms | `outputs/db_export/alarms.csv` | tools, models, `phm_ts()` |
-| 005 | `alarm_causes.sql` | alarm_causes | - | alarms |
-| 006 | `alarm_state.sql` | alarm_state | - | tools, models, alarms |
-| 007 | `feature_subsystem_mapping.sql` | feature_subsystem_mapping | - | models |
-| 008 | `logs.sql` | logs | - | - |
-| 009 | `model_deployments.sql` | model_deployments (+ `btree_gist` 확장) | - | tools, models, predictions(시드) |
-| 010 | `model_events.sql` | model_events | - | models |
+| 순서 | 파일 | 만드는 테이블 | 선행 조건 |
+|---|---|---|---|
+| 001 | `core.sql` | tools, users, faults, maintenance_records (+ tools·faults 데이터) | - |
+| 002 | `models.sql` | models | - |
+| 003 | `predictions.sql` | predictions (+ `phm_ts()`) | tools, models |
+| 004 | `alarms.sql` | alarms | tools, models, `phm_ts()` |
+| 005 | `alarm_causes.sql` | alarm_causes | alarms |
+| 006 | `alarm_state.sql` | alarm_state | tools, models, alarms |
+| 007 | `feature_subsystem_mapping.sql` | feature_subsystem_mapping | models |
+| 008 | `logs.sql` | logs | - |
+| 009 | `model_deployments.sql` | model_deployments (+ `btree_gist` 확장) | tools, models |
+| 010 | `model_events.sql` | model_events | models |
 
-- `outputs/`는 git에서 제외되어 있습니다. 위 **외부 파일이 로컬에 없으면 DB 컨테이너가 정상 기동하지 않습니다.**
-  (CSV는 `ml/scripts/04_export_for_db.py --out-dir outputs/db_export`로 생성, 자세한 내용은 `outputs/README.md`)
+- init SQL 이 끝나면 **모델 버전 데이터가 없는 빈 테이블**입니다(API `/api/tools` 등은 503 "predictions 데이터가 없습니다").
+  `outputs/releases/` 의 릴리스를 적재해야 화면이 채워집니다:
+  ```bash
+  docker compose exec -T api python -m app.jobs.load_release --all /app/releases --if-empty --wait-db 120
+  ```
+  릴리스 만들기·형식은 [docs/MLOPS_RELEASE.md](../docs/MLOPS_RELEASE.md). 로컬 DB 는 tmpfs 라 `db` 컨테이너를 다시 띄울 때마다 위 명령을 다시 실행합니다.
 - 각 파일은 `BEGIN ~ COMMIT`으로 묶여 있어 하나라도 실패하면 그 파일의 변경은 전부 취소됩니다.
 - `logs`는 테이블과 인덱스만 만들고 데이터는 넣지 않습니다.
-- 초기화가 끝나기 전에도 healthcheck(`pg_isready`)가 healthy 를 낼 수 있습니다. 예측 37만 행 COPY 동안은 `docker compose logs db`에 `init process complete`가 찍힐 때까지 기다립니다.
+- 초기화가 끝나기 전에도 healthcheck(`pg_isready`)가 healthy 를 낼 수 있습니다. 적재기의 `--wait-db 초`는 그동안 접속을 재시도합니다.
 
 ---
 
@@ -78,7 +84,7 @@ JOIN model_deployments d
 WHERE p.tool_id = :tool_id AND p.checkpoint_sec BETWEEN :from AND :to;
 ```
 
-> **임시 단계**: 지금은 시드 CSV/manifest 를 버전 `d0_unweighted_v1.0` 하나로 적재하고 `model_deployments`에 설비별 "처음부터 활성" 행을 넣습니다. `models.is_active`는 API 전환 전까지만 쓰는 호환 컬럼입니다. 버전 적재기(`app.jobs.load_release`)가 생기면 시드를 제거하고 모든 버전을 적재기로 등록합니다.
+> **임시 단계**: API 는 아직 버전 합성 조회를 하지 않아(5단계 예정) 예측 버전이 둘 이상이면 화면 행이 중복됩니다. 그래서 적재기는 당분간 **DB 에 한 버전만** 허용합니다(`SINGLE_VERSION_GUARD`, `--allow-multiple` 로 무시). `models.is_active`도 그때까지만 쓰는 호환 컬럼입니다.
 
 ---
 

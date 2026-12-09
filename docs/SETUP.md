@@ -89,6 +89,22 @@ docker compose ps
 - `api/app` 코드를 수정하면 자동 반영(`--reload`)되어 재빌드가 필요 없습니다.
 - `api/requirements.txt`를 수정했을 때만 `docker compose up -d --build`를 다시 실행합니다.
 
+### 4-1. 모델 버전 데이터 적재
+
+DB 는 빈 테이블로 뜹니다. 예측·경보는 `outputs/releases/<버전>/` 릴리스를 적재해야 화면에 나옵니다(형식: [MLOPS_RELEASE.md](MLOPS_RELEASE.md)).
+
+```powershell
+# 기준 버전 릴리스 만들기 (outputs/models + outputs/db_export 가 있을 때, 한 번만)
+python ml/scripts/package_release.py --version d0_unweighted_v1.0 --bundle outputs/models --export outputs/db_export --available-from 0.70 --status active --deploy-from-first-prediction
+
+# 적재 (DB 가 비어 있을 때만 적재, 배포와 같은 명령)
+docker compose exec -T api python -m app.jobs.load_release --all /app/releases --if-empty --wait-db 120
+```
+
+- 로컬 DB 는 메모리(tmpfs)라 `db` 컨테이너를 다시 띄울 때마다 적재 명령을 다시 실행합니다.
+- 버전 하나만 시험 적재: `python ml/scripts/publish_release.py --version <버전> --target local --dry-run`
+- [임시] API 버전 합성 조회 전까지 DB 에는 한 버전만 둘 수 있습니다. `outputs/releases/` 에 릴리스가 둘 이상이면 `--all` 이 거부합니다.
+
 ## 5. API 테스트
 
 아래 주소의 포트는 `.env`의 `API_PORT`(기본 8000) 기준입니다.

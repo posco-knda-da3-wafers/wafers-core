@@ -1,4 +1,4 @@
--- 모델 버전 레지스트리 테이블 + 시드. predictions·alarms·alarm_state·feature_subsystem_mapping·model_deployments·model_events 가
+-- 모델 버전 레지스트리 테이블. 행은 버전 적재기(app.jobs.load_release)가 릴리스마다 등록한다. predictions·alarms·alarm_state·feature_subsystem_mapping·model_deployments·model_events 가
 -- model_version 으로 이 테이블을 FK 참조하는 부모 테이블이라 core(001) 바로 다음(002)에 실행되어야 한다.
 -- BEGIN~COMMIT으로 묶어 하나라도 실패하면 전부 취소된다.
 --
@@ -22,7 +22,7 @@ CREATE TABLE models (
   debounce_steps      smallint         NOT NULL CHECK (debounce_steps > 0),       -- 연속 몇 번 넘어야 발령하는지
   cooldown_hours      double precision NOT NULL CHECK (cooldown_hours > 0),       -- 발령 후 재알림 억제 시간
   config_fingerprint  char(64)         NOT NULL,                                  -- 학습 설정 해시. 같은 설정으로 다시 학습한 버전도 있을 수 있어 UNIQUE 아님
-  artifact_sha256     char(64)         UNIQUE,                                    -- 모델 파일 묶음 전체 해시(VERSION.txt 기준). 시드는 NULL
+  artifact_sha256     char(64)         UNIQUE,                                    -- 모델 파일 묶음 전체 해시(bundle/ 트리 해시). 같은 버전 이름에 다른 묶음 재등록 방지
   manifest            jsonb            NOT NULL,                                  -- 원본 manifest 전체 (features, weights, model_files 등)
   -- MLOps 판정 정보 ----------------------------------------------------------------
   status              text             NOT NULL DEFAULT 'candidate'
@@ -37,35 +37,12 @@ CREATE TABLE models (
   metrics             jsonb            NOT NULL DEFAULT '{}'::jsonb,              -- {"20_tools": {recall, f2, fa_per_week, precision, event_count}, "19_tools": {...}}
   gate                jsonb,                                                      -- 승격 판정 결과 {verdict, checks, fa_cap, min_events}
   trigger             jsonb,                                                      -- 재학습 사유 {status, reasons, psi_max, weekly_fa_history}
-  release_tag         text,                                                       -- GitHub Release 태그 (model-<버전>). 시드는 NULL
+  release_tag         text,                                                       -- GitHub Release 태그 (model-<버전>)
   is_active           boolean          NOT NULL DEFAULT false,                    -- [임시 호환] API 가 model_deployments 로 전환되면 제거
   created_at          timestamptz      NOT NULL DEFAULT now()
 );
 
 -- 최신 운영 버전은 하나뿐이다
 CREATE UNIQUE INDEX models_single_active ON models ((true)) WHERE status = 'active';
-
--- 시드: 초기화 SQL 은 psql 로 실행되므로 \set 으로 마운트된 manifest 파일 내용을 변수에 읽는다.
--- 3h12h manifest 는 thresholds.thr_p1/thr_p2 와 horizons_hours 를 갖고, 구형(6h24h) manifest 는 *_cal_* 키만 갖는다 → 둘 다 지원.
--- 키가 없으면 NOT NULL 위반으로 실패하므로 잘못된 값이 조용히 들어가지 않는다.
--- [임시] 버전 적재기(app.jobs.load_release)가 생기면 이 시드는 제거하고 모든 버전을 적재기로 등록한다.
-\set manifest `cat /seed/final_ensemble_manifest.json`
-INSERT INTO models (model_version, model_name, p1_hours, p2_hours, thr_p1, thr_p2, debounce_steps, cooldown_hours,
-                    config_fingerprint, manifest, status, cycle, available_from_frac, is_active)
-SELECT 'd0_unweighted_v1.0',
-       m->>'model_name',
-       COALESCE((m->'horizons_hours'->>0)::smallint, 6),
-       COALESCE((m->'horizons_hours'->>1)::smallint, 24),
-       COALESCE(m->'thresholds'->>'thr_p1', m->'thresholds'->>'thr_p1_cal_0p8_fa_wk')::double precision,
-       COALESCE(m->'thresholds'->>'thr_p2', m->'thresholds'->>'thr_p2_cal_1p5_fa_wk')::double precision,
-       (m->'thresholds'->>'debounce_steps')::smallint,
-       (m->'thresholds'->>'cooldown_hours')::double precision,
-       COALESCE(m->>'config_fingerprint', m->>'source_fingerprint'),
-       m,
-       'active',
-       0,
-       0.70,        -- 기준 모델: 55~70% 보정 후 70%부터 운영
-       true
-FROM (SELECT :'manifest'::jsonb AS m) s;
 
 COMMIT;

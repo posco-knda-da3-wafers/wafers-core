@@ -45,6 +45,7 @@ outputs/releases/<버전>/
 - **정비 기록 재연결**: 재적재 시 그 버전 경보에 달린 정비 기록은 (설비, 발령 시각, 등급, 도메인)이 같은 새 경보로 다시 연결.
 - **교대 기록**: `deployments` 를 `model_deployments` 에 끼워 넣는다. 덮고 있던 구간은 그 시각에서 잘리고, 그 뒤 기존 교대는 유지. 그 버전 예측이 없는 시각부터는 활성화할 수 없다. 같은 설비 구간 겹침은 DB 제약(EXCLUDE)이 막는다.
 - **버전 일치**: CSV 의 `model_version` 값이 릴리스 버전과 다르면 거부.
+- **[임시] 단일 버전**: API 버전 합성 조회(5단계) 전까지는 DB 에 예측 버전이 둘 이상이 되는 적재를 거부 (`SINGLE_VERSION_GUARD`, `--allow-multiple` 로 무시).
 
 ## 만들기 · 적재하기
 
@@ -52,14 +53,32 @@ outputs/releases/<버전>/
 # 로컬: 모델 폴더 + 04_export_for_db.py 출력으로 릴리스 생성
 python ml/scripts/package_release.py --version v1.1 --bundle outputs/models_v1.1 --export outputs/db_export_v1.1 \
   --available-from 0.8 --status candidate --cycle 1 --parent-version cooling_3h12h_v1.0 \
-  --eval-window 0.8 0.9 --metrics metrics.json --gate gate.json --trigger trigger.json --deploy-from-first-prediction
+  --eval-window 0.8 0.9 --metrics metrics.json --gate gate.json --trigger trigger.json
+# (활성 시작 시각 deployments 는 판정 파이프라인이 넣는다. 기준 버전만 --deploy-from-first-prediction)
 
 # api 컨테이너 안 (outputs/releases → /app/releases 마운트)
 docker compose exec -T api python -m app.jobs.load_release /app/releases/v1.1 --dry-run   # 끝까지 해 보고 되돌림
 docker compose exec -T api python -m app.jobs.load_release /app/releases/v1.1 --actor <이름>
+
+# 빈 DB 복원: 모든 릴리스를 부모 먼저 순서로 (DB 에 버전이 이미 있으면 건너뜀). 배포(deploy.yml)·CI 가 쓰는 명령
+docker compose exec -T api python -m app.jobs.load_release --all /app/releases --if-empty --wait-db 120
 ```
 
-종료 코드: 성공 0, 릴리스 오류(검증 실패 등) 2. 결과는 JSON 한 줄(`counts`, `deployments`, `registered`, 또는 `error`).
+종료 코드: 성공 0, 릴리스 오류(검증 실패 등) 2. 결과는 JSON(`counts`, `deployments`, `registered`, 또는 `error`).
+`--all` 은 점(.)으로 시작하는 폴더(전송 중 임시 폴더)를 건너뛰고, 부모 릴리스가 없으면 거부한다. `--all --dry-run` 은 DB 없이 파일 검증과 순서 계산만 한다.
+
+## EC2 에 올리기 (GitHub Release + Actions)
+
+```bash
+python ml/scripts/publish_release.py --version v1.1 --target local --dry-run   # 로컬 compose 에서 먼저 확인
+python ml/scripts/publish_release.py --version v1.1 --dry-run                  # EC2 시험 적재 (DB 변화 없음)
+python ml/scripts/publish_release.py --version v1.1                            # EC2 실제 적재
+```
+
+1. `outputs/releases/v1.1/` 을 로컬에서 다시 검증하고 `outputs/release_dist/v1.1.tar.gz` 로 묶는다 (같은 릴리스면 같은 바이트).
+2. GitHub Release `model-v1.1` 에 첨부 (`gh` CLI). 이미 같은 파일이 있으면 건너뛰고, 내용이 다르면 거부 (`--replace-asset`).
+3. `.github/workflows/load-model.yml` 실행 → 러너가 압축 경로·체크섬 검증 → EC2 로 전송 → 임시 폴더에서 시험 적재 → 실제 적재 → `/health/db`.
+4. 끝날 때까지 기다리고 실행 URL 을 출력한다. 자세한 운영 절차는 [CICD.md](CICD.md#모델-적재-actions-탭--load-model-또는-로컬-publish-스크립트).
 
 ## 화면에 보이는 값 (운영 이력 합성)
 

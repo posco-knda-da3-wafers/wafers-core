@@ -3,6 +3,7 @@
 실행 (API 컨테이너 안, 저장소 루트의 outputs/releases 가 /app/releases 로 마운트됨):
     python -m app.jobs.load_release /app/releases/<버전>            # 적재
     python -m app.jobs.load_release /app/releases/<버전> --dry-run  # 검증·적재를 끝까지 해 보고 되돌림
+    python -m app.jobs.load_release --all /app/releases --if-empty  # DB 가 비었으면 모든 릴리스를 부모 먼저 순서로 적재
 
 릴리스 폴더 형식 (docs/MLOPS_RELEASE.md, 만드는 쪽: ml/mlops/release.py):
     <버전>/
@@ -19,6 +20,7 @@
 - 경보 번호: CSV 의 경보 번호는 버전 안에서만 유일하므로 전역 id 로 바꿔 넣는다(parent_id·alarm_causes·alarm_state 함께 변환).
 - 정비 기록: 다시 적재할 때 그 버전 경보에 달린 정비 기록은 (설비, 발령 시각, 등급, 도메인)이 같은 새 경보로 다시 연결한다.
 - 교대 기록: release.json 의 활성 시작 시각을 model_deployments 에 끼워 넣는다(그 시각 이후의 다른 교대는 유지).
+- [임시] 단일 버전: API 버전 합성 조회(5단계) 전까지는 예측 버전이 둘 이상이 되는 적재를 거부한다(SINGLE_VERSION_GUARD).
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path, PurePosixPath
 
 import psycopg
@@ -42,6 +45,9 @@ MAPPING_FILE = "bundle/feature_subsystem_mapping_18.csv"
 VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 STATUSES = {"candidate", "active", "archived", "rejected", "approved"}
 LOCK_KEY = 7_042_018  # pg_advisory_xact_lock 키: 적재기끼리 동시에 돌지 않게 직렬화
+# [임시] API 가 model_deployments 로 버전을 골라 보여 주기(5단계) 전까지는 DB 에 예측 버전이 하나만 있어야 한다.
+# 5단계가 끝나면 False 로 바꾼다.
+SINGLE_VERSION_GUARD = True
 
 # CSV 별 기대 컬럼 (04_export_for_db.py 출력 순서). model_version 은 있으면 검사만 하고 값은 릴리스 버전을 쓴다.
 DATA_FILES = {
@@ -423,9 +429,9 @@ def _relink_maintenance(cur, version: str) -> dict:
 
 
 def _remove_pipeline_deployments(cur, version: str) -> int:
-    """이 버전의 자동(seed·pipeline) 교대 행을 빼고, 앞 구간을 늘려 빈틈을 메운다. 수동 전환 행은 그대로 둔다."""
+    """이 버전의 자동(pipeline) 교대 행을 빼고, 앞 구간을 늘려 빈틈을 메운다. 수동 전환 행은 그대로 둔다."""
     rows = cur.execute("""SELECT id, tool_id, from_sec, to_sec FROM model_deployments
-                          WHERE model_version = %s AND source IN ('seed', 'pipeline')
+                          WHERE model_version = %s AND source = 'pipeline'
                           ORDER BY tool_id, from_sec FOR UPDATE""", (version,)).fetchall()
     for row_id, tool, from_sec, to_sec in rows:
         cur.execute("DELETE FROM model_deployments WHERE id = %s", (row_id,))
@@ -454,8 +460,30 @@ def _insert_activation(cur, tool: str, version: str, at: int, reason: str | None
                    VALUES (%s, %s, %s, %s, 'pipeline', %s)""", (tool, version, at, end, reason))
 
 
+def connect(conninfo: str | None = None, wait_seconds: float = 0) -> psycopg.Connection:
+    """DB 에 접속한다. wait_seconds 동안은 접속 실패를 재시도한다(컨테이너 기동 직후 init SQL 실행 중에는 TCP 가 닫혀 있음)."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            return psycopg.connect(conninfo or database_url())
+        except psycopg.OperationalError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(2)
+
+
+def _check_single_version(cur, version: str) -> None:
+    """[임시] API 가 아직 버전 합성 조회(5단계)를 하지 않아, 예측이 두 버전 이상이면 화면에 행이 중복된다."""
+    others = [r[0] for r in cur.execute(
+        "SELECT DISTINCT model_version FROM predictions WHERE model_version <> %s LIMIT 5", (version,)).fetchall()]
+    if others:
+        raise ReleaseError(f"DB 에 다른 버전({others})의 예측이 이미 있습니다. API 버전 합성 조회 전까지는 한 버전만 둘 수 있습니다 "
+                           "(--allow-multiple 로 무시, 화면 행 중복 주의)")
+
+
 def load_release(root: Path | str, *, dry_run: bool = False, force: bool = False, actor: str = "pipeline",
-                 conninfo: str | None = None) -> dict:
+                 conninfo: str | None = None, allow_multiple: bool = not SINGLE_VERSION_GUARD,
+                 wait_seconds: float = 0) -> dict:
     """릴리스 폴더 하나를 검증하고 적재한다. 결과 요약(dict)을 돌려준다. 실패하면 ReleaseError 또는 DB 오류."""
     root = Path(root).resolve()
     if not root.is_dir():
@@ -468,8 +496,10 @@ def load_release(root: Path | str, *, dry_run: bool = False, force: bool = False
         raise ReleaseError("release.json 의 artifact_sha256 이 bundle/ 실제 해시와 다릅니다")
     version = meta["model_version"]
 
-    with psycopg.connect(conninfo or database_url()) as conn, conn.cursor() as cur:
+    with connect(conninfo, wait_seconds) as conn, conn.cursor() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+        if not allow_multiple:
+            _check_single_version(cur, version)
         existing = cur.execute("SELECT artifact_sha256 FROM models WHERE model_version = %s FOR UPDATE",
                                (version,)).fetchone()
         removed = _remove_version_data(cur, version) if existing is not None else {}
@@ -506,15 +536,85 @@ def load_release(root: Path | str, *, dry_run: bool = False, force: bool = False
     return summary
 
 
+def release_order(root: Path | str) -> list[Path]:
+    """root 아래 릴리스 폴더를 부모(parent_version)가 먼저 오도록 정렬한다. 점(.)으로 시작하는 폴더(전송 중 임시 폴더)는 건너뛴다.
+
+    같은 단계끼리는 (cycle, created_at, 버전 이름) 순. 부모가 목록에 없으면 오류(빈 DB 에 처음부터 다시 적재하는 용도).
+    """
+    root = Path(root)
+    if not root.is_dir():
+        raise ReleaseError(f"릴리스 상위 폴더가 없습니다: {root}")
+    metas = {}
+    for d in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        meta = read_release(d)
+        metas[meta["model_version"]] = (d, meta)
+    ordered: list[Path] = []
+    done: set[str] = set()
+    pending = sorted(metas.values(), key=lambda x: (x[1].get("cycle") or 0, x[1].get("created_at") or "", x[1]["model_version"]))
+    while pending:
+        ready = [x for x in pending if x[1].get("parent_version") in (None, *done)]
+        if not ready:
+            missing = sorted({x[1]["parent_version"] for x in pending})
+            raise ReleaseError(f"부모 버전 릴리스를 찾을 수 없거나 순환합니다: {missing}")
+        for x in ready:
+            ordered.append(x[0])
+            done.add(x[1]["model_version"])
+        pending = [x for x in pending if x[1]["model_version"] not in done]
+    return ordered
+
+
+def load_all(root: Path | str, *, dry_run: bool = False, force: bool = False, actor: str = "pipeline",
+             if_empty: bool = False, allow_multiple: bool = not SINGLE_VERSION_GUARD, wait_seconds: float = 0,
+             conninfo: str | None = None) -> dict:
+    """root 아래 모든 릴리스를 부모 먼저 순서로 적재한다 (DB 재초기화 후 복원용). 릴리스마다 한 트랜잭션.
+
+    if_empty: models 가 비어 있을 때만 적재한다 (배포할 때마다 실행해도 기존 DB 는 건드리지 않음).
+    dry_run: 부모가 적재되지 않으면 자식을 시험할 수 없으므로 파일 검증과 순서 계산만 한다.
+    """
+    if if_empty and not dry_run:
+        # 배포할 때마다 실행되므로, DB 에 이미 데이터가 있으면 폴더 상태(릴리스 여러 개·망가진 폴더)와 무관하게 먼저 끝낸다
+        with connect(conninfo, wait_seconds) as conn:
+            count = conn.execute("SELECT count(*) FROM models").fetchone()[0]
+        if count:
+            return {"mode": "all", "skipped": f"models 에 이미 {count}개 버전이 있어 건너뜀", "loaded": []}
+    order = release_order(root)
+    versions = [p.name for p in order]
+    if dry_run:
+        for d in order:
+            verify_checksums(d)
+            check_headers(d)
+        return {"mode": "all", "dry_run": True, "order": versions, "loaded": []}
+    if len(order) > 1 and not allow_multiple:
+        raise ReleaseError(f"릴리스가 {len(order)}개입니다({versions}). API 버전 합성 조회 전까지는 한 버전만 적재할 수 있습니다 "
+                           "(--allow-multiple 로 무시)")
+    loaded = []
+    for d in order:
+        s = load_release(d, force=force, actor=actor, conninfo=conninfo, allow_multiple=allow_multiple)
+        loaded.append({"model_version": s["model_version"], "counts": s["counts"], "deployments": s["deployments"]})
+    return {"mode": "all", "order": versions, "loaded": loaded}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="모델 버전 릴리스 폴더를 검증하고 DB 에 적재한다.")
-    parser.add_argument("release_dir", type=Path, help="릴리스 폴더 (예: /app/releases/cooling_3h12h_v1.0)")
+    parser.add_argument("release_dir", type=Path,
+                        help="릴리스 폴더 (예: /app/releases/cooling_3h12h_v1.0). --all 이면 릴리스 상위 폴더 (예: /app/releases)")
+    parser.add_argument("--all", action="store_true", help="상위 폴더의 모든 릴리스를 부모 먼저 순서로 적재 (DB 재초기화 후 복원)")
+    parser.add_argument("--if-empty", action="store_true", help="--all 과 함께: models 가 비어 있을 때만 적재")
     parser.add_argument("--dry-run", action="store_true", help="검증·적재를 끝까지 해 보고 되돌린다 (DB 변화 없음)")
     parser.add_argument("--force", action="store_true", help="같은 버전 이름의 다른 모델 묶음으로 교체를 허용")
+    parser.add_argument("--allow-multiple", action="store_true",
+                        help="[임시] 예측 버전이 둘 이상이 되는 적재 허용 (API 합성 조회 전에는 화면 행 중복)")
+    parser.add_argument("--wait-db", type=float, default=0, metavar="초", help="DB 접속 실패를 이 시간 동안 재시도")
     parser.add_argument("--actor", default=os.environ.get("MLOPS_ACTOR", "pipeline"), help="감사 이력에 남길 실행 주체")
     args = parser.parse_args(argv)
+    allow_multiple = args.allow_multiple or not SINGLE_VERSION_GUARD
     try:
-        summary = load_release(args.release_dir, dry_run=args.dry_run, force=args.force, actor=args.actor)
+        if args.all:
+            summary = load_all(args.release_dir, dry_run=args.dry_run, force=args.force, actor=args.actor,
+                               if_empty=args.if_empty, allow_multiple=allow_multiple, wait_seconds=args.wait_db)
+        else:
+            summary = load_release(args.release_dir, dry_run=args.dry_run, force=args.force, actor=args.actor,
+                                   allow_multiple=allow_multiple, wait_seconds=args.wait_db)
     except ReleaseError as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2

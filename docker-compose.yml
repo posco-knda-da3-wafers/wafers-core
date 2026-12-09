@@ -1,5 +1,7 @@
 # 로컬 개발용 설정. 배포는 docker-compose.prod.yml 과 함께 사용:
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# init SQL 은 빈 테이블만 만든다. 모델 버전 데이터(예측·경보)는 기동 후 릴리스 적재기로 넣는다:
+#   docker compose exec -T api python -m app.jobs.load_release --all /app/releases --if-empty --wait-db 120
 services:
   api:
     build: ./api
@@ -39,25 +41,19 @@ services:
       - ./db/sql/core.sql:/docker-entrypoint-initdb.d/001_core.sql:ro
       # 모델 버전 레지스트리(기준 확률·지표·판정): 예측·경보·매핑·교대기록이 model_version 으로 FK 참조하는 부모라 core 다음(002)에 실행
       - ./db/sql/models.sql:/docker-entrypoint-initdb.d/002_models.sql:ro
-      # models.sql 이 \set 으로 읽을 학습 산출물 manifest (outputs/는 git 제외 → 로컬에 파일이 있어야 함)
-      - ./outputs/models/final_ensemble_manifest.json:/seed/final_ensemble_manifest.json:ro
       # 예측 테이블(버전별): tools(001)·models(002) 다음(003)에 실행. 파일명 번호가 실행 순서
       - ./db/sql/predictions.sql:/docker-entrypoint-initdb.d/003_predictions.sql:ro
-      # COPY가 읽을 CSV (outputs/는 git 제외 → 로컬에 파일이 있어야 컨테이너가 정상 기동)
-      - ./outputs/db_export/predictions.csv:/seed/predictions.csv:ro
       # 경보 테이블(버전별): predictions(003)의 phm_ts() 함수가 필요해 그 다음(004)에 실행
       - ./db/sql/alarms.sql:/docker-entrypoint-initdb.d/004_alarms.sql:ro
-      # COPY가 읽을 경보 CSV (outputs/는 git 제외 → 로컬에 파일이 있어야 함)
-      - ./outputs/db_export/alarms.csv:/seed/alarms.csv:ro
-      # 경보 원인(SHAP) 테이블: alarms(004) 다음(005)에 실행. 값은 SQL 안에 있어 CSV 마운트 불필요
+      # 경보 원인(SHAP) 테이블: alarms(004) 다음(005)에 실행
       - ./db/sql/alarm_causes.sql:/docker-entrypoint-initdb.d/005_alarm_causes.sql:ro
-      # 설비별 경보 상태 테이블(버전별): alarms(004) 이후(006)에 실행. 값은 SQL 안에 있음
+      # 설비별 경보 상태 테이블(버전별): alarms(004) 이후(006)에 실행
       - ./db/sql/alarm_state.sql:/docker-entrypoint-initdb.d/006_alarm_state.sql:ro
-      # 피처→설비 부위 매핑(참조 테이블): models(002)에 FK가 있음. 값은 SQL 안에 있음
+      # 피처→설비 부위 매핑(참조 테이블): models(002)에 FK가 있음
       - ./db/sql/feature_subsystem_mapping.sql:/docker-entrypoint-initdb.d/007_feature_subsystem_mapping.sql:ro
       # 원천 센서 로그 테이블(PHM CSV 24컬럼): FK 없음. 테이블·인덱스만 만들고 데이터는 넣지 않음
       - ./db/sql/logs.sql:/docker-entrypoint-initdb.d/008_logs.sql:ro
-      # 모델 교대 기록표(설비별 활성 구간): 시드가 predictions(003)를 읽으므로 그 이후(009)에 실행
+      # 모델 교대 기록표(설비별 활성 구간): tools(001)·models(002)에 FK
       - ./db/sql/model_deployments.sql:/docker-entrypoint-initdb.d/009_model_deployments.sql:ro
       # 모델 감사 이력(등록·판정·전환): models(002)에 FK
       - ./db/sql/model_events.sql:/docker-entrypoint-initdb.d/010_model_events.sql:ro
