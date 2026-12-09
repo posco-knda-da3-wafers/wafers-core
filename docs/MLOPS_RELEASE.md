@@ -1,0 +1,76 @@
+# 모델 버전 릴리스 형식
+
+모델 한 버전을 EC2 DB 에 올리는 단위다. 로컬에서 만들고(`ml/mlops/release.py`), EC2 api 컨테이너의 적재기(`api/app/jobs/load_release.py`)가 검증·적재한다.
+
+```
+outputs/releases/<버전>/
+  release.json      버전 메타데이터 (아래 표)
+  SHA256SUMS        자기 자신을 뺀 모든 파일의 "sha256  상대경로" (한 줄에 하나, / 구분)
+  bundle/           모델 파일 + preprocessors/ + final_ensemble_manifest.json (+ feature_subsystem_mapping_18.csv)
+  data/
+    predictions.csv     04_export_for_db.py 출력 (model_version 컬럼은 있어도 되고 없어도 됨)
+    alarms.csv
+    alarm_causes.csv
+    alarm_state.csv     (04_export_for_db.py 의 alarm_state_final.csv)
+```
+
+폴더 이름은 `model_version` 과 같아야 한다. 버전 이름은 `[A-Za-z0-9._-]{1,64}`.
+
+## release.json
+
+| 키 | 형식 | 설명 |
+|---|---|---|
+| `schema_version` | int | 현재 `1` |
+| `model_version` | str | 버전 이름 (models PK) |
+| `status` | str | `candidate` · `active` · `archived` · `rejected` · `approved`. `active` 로 올리면 기존 active 는 `archived` |
+| `cycle` | int \| null | 재학습 사이클 번호 (기준 버전 0) |
+| `parent_version` | str \| null | 비교 대상(직전 챔피언). **먼저 등록돼 있어야 한다** |
+| `available_from_frac` | float | 학습 컷 T (장비별 시간축 비율 0~1). 이 시각 이후 예측만 저장 |
+| `eval_window` | [from, to] \| null | 판정에 쓴 평가 구간 (비율) |
+| `metrics` | object | 20·19대 recall·f2·fa·precision·event_count 등 |
+| `gate` | object \| null | 판정 결과. `{"verdict": "promote" \| "hold", ...}` (ml/mlops/gate.py 결과) |
+| `trigger` | object \| null | 재학습 사유 (drift, 주간 FA 연속 초과, 주기 등) |
+| `deployments` | list | 설비별 활성 시작 `{tool_id, from_sec, reason}` — 비어 있으면 등록만 하고 화면에는 안 나감 |
+| `artifact_sha256` | str | `bundle/` 트리 해시 (ml/mlops/storage.py 와 같은 규칙). 버전 불변성 검사에 쓴다 |
+| `release_tag` | str | GitHub Release 태그 `model-<버전>` |
+| `note`, `created_at` | str | 참고용 |
+
+## 적재기가 지키는 규칙
+
+- **무결성**: SHA256SUMS 와 파일이 하나라도 다르거나, 목록에 없는 파일·빠진 파일·`..` 경로가 있으면 거부.
+- **불변성**: 같은 버전에 다른 `artifact_sha256` 이 오면 거부 (`--force` 로만 교체). 새 모델이면 버전 이름을 새로 붙인다.
+- **멱등성**: 같은 릴리스를 다시 적재하면 그 버전 행을 지우고 다시 넣는다. 결과 행 수 동일.
+- **원자성**: 한 트랜잭션 + advisory lock. 실패하면 DB 는 적재 전 그대로.
+- **경보 번호 재매핑**: CSV 의 `alarm_id` 는 버전 안에서만 유일 → 전역 id 로 바꾸고 `parent_alarm_id`·`alarm_causes`·`alarm_state` 도 함께 변환. 그래서 **재적재하면 경보 id 가 바뀐다.**
+- **정비 기록 재연결**: 재적재 시 그 버전 경보에 달린 정비 기록은 (설비, 발령 시각, 등급, 도메인)이 같은 새 경보로 다시 연결.
+- **교대 기록**: `deployments` 를 `model_deployments` 에 끼워 넣는다. 덮고 있던 구간은 그 시각에서 잘리고, 그 뒤 기존 교대는 유지. 그 버전 예측이 없는 시각부터는 활성화할 수 없다. 같은 설비 구간 겹침은 DB 제약(EXCLUDE)이 막는다.
+- **버전 일치**: CSV 의 `model_version` 값이 릴리스 버전과 다르면 거부.
+
+## 만들기 · 적재하기
+
+```bash
+# 로컬: 모델 폴더 + 04_export_for_db.py 출력으로 릴리스 생성
+python ml/scripts/package_release.py --version v1.1 --bundle outputs/models_v1.1 --export outputs/db_export_v1.1 \
+  --available-from 0.8 --status candidate --cycle 1 --parent-version cooling_3h12h_v1.0 \
+  --eval-window 0.8 0.9 --metrics metrics.json --gate gate.json --trigger trigger.json --deploy-from-first-prediction
+
+# api 컨테이너 안 (outputs/releases → /app/releases 마운트)
+docker compose exec -T api python -m app.jobs.load_release /app/releases/v1.1 --dry-run   # 끝까지 해 보고 되돌림
+docker compose exec -T api python -m app.jobs.load_release /app/releases/v1.1 --actor <이름>
+```
+
+종료 코드: 성공 0, 릴리스 오류(검증 실패 등) 2. 결과는 JSON 한 줄(`counts`, `deployments`, `registered`, 또는 `error`).
+
+## 화면에 보이는 값 (운영 이력 합성)
+
+각 시각에는 `model_deployments` 가 가리키는 버전 한 개만 보인다. 그래서 중간에 버전이 바뀌어도 그래프는 이어지고, 교대 시각부터 새 모델 값이 나온다.
+
+```sql
+SELECT p.*
+FROM predictions p
+JOIN model_deployments d
+  ON d.tool_id = p.tool_id AND d.model_version = p.model_version
+ AND p.checkpoint_sec >= d.from_sec AND (d.to_sec IS NULL OR p.checkpoint_sec < d.to_sec)
+WHERE p.tool_id = '01M01'
+ORDER BY p.checkpoint_sec;
+```

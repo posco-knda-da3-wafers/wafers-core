@@ -18,6 +18,8 @@ services:
       # 개발용 ./api/app 바인드 제거 유지 + MLOps 패키지(:ro) 및 상태 스냅샷(조회 시 .registry.lock 생성 필요)만 마운트
       - ./ml:/app/ml:ro
       - ./outputs/mlops_state:/app/mlops_state
+      # 모델 버전 릴리스 폴더 (적재기 python -m app.jobs.load_release /app/releases/<버전> 가 읽음, 읽기 전용)
+      - ./outputs/releases:/app/releases:ro
     ports: !override
       # API_BIND=127.0.0.1(기본): 서버 안에서만 접근 / 0.0.0.0: 외부 공개(테스트할 때만, 보안 그룹으로 내 IP 제한)
       - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
