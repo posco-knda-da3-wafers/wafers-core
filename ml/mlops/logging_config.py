@@ -5,7 +5,13 @@
 
   - 로그는 기본으로 sys.stderr 에만 쓴다. CLI 의 stdout 은 기계가 읽는 JSON 결과 전용으로 남긴다.
   - 수준 우선순위: 인자 level > 환경변수 WAFERS_LOG_LEVEL > 환경변수 LOG_LEVEL > "INFO"
-  - 여러 번 불러도 처리기(handler)가 늘어나지 않는다. 로거는 상위(root)로 전파하므로 pytest caplog 로 확인할 수 있다.
+  - 여러 번 불러도 처리기(handler)가 늘어나지 않는다.
+  - 설정한 "wafers.ml" 로거는 상위(root)로 전파하지 않는다(propagate=False). 호출자·프레임워크가 root 에
+    처리기를 달아도(logging.basicConfig 등) 같은 줄이 두 번 찍히거나 stdout 으로 새지 않는다.
+    하위 로거(wafers.ml.*)는 그대로 "wafers.ml" 로 전파된다. pytest caplog 는 caplog.handler 를 "wafers.ml" 에
+    직접 붙여 확인한다(ml/tests/conftest.py 의 wafers_caplog).
+  - configure_logging() 을 부르지 않은 라이브러리 사용(예: api 가 mlops.release 를 import)에서는 로깅 기본 동작대로
+    root 로 전파되어 호스트 애플리케이션의 설정을 따른다.
 
 [실행 예]
   python ml/scripts/run_cycles.py --base-release ... --log-level DEBUG   # 사이클·학습 진행 세부까지
@@ -79,12 +85,14 @@ def _target(handler: logging.Handler):
 
 
 def configure_logging(level: str | int | None = None, *, stream: IO[str] | None = None,
-                      force: bool = False) -> logging.Logger:
+                      force: bool = False, propagate: bool = False) -> logging.Logger:
     """"wafers.ml" 로거에 수준과 처리기 하나를 건다. 설정한 로거를 돌려준다.
 
     level  : 이름(대소문자 무관)·logging 상수·None(환경변수 → INFO). 잘못된 값이면 ValueError.
     stream : 출력 대상. None 이면 쓰는 순간의 sys.stderr.
     force  : True 면 "wafers.ml" 로거에 붙은 처리기를 (다른 코드가 단 것까지) 모두 떼고 새로 건다.
+    propagate : 기본 False — root 처리기로 다시 보내지 않는다(중복 출력·stdout 누출 방지).
+                root 쪽 처리기로도 받아야 하는 호출자만 True 로 명시한다.
     """
     numeric = resolve_level(level)
     logger = logging.getLogger(ROOT_LOGGER_NAME)
@@ -97,7 +105,7 @@ def configure_logging(level: str | int | None = None, *, stream: IO[str] | None 
         setattr(handler, _HANDLER_MARK, True)
         logger.addHandler(handler)
     logger.setLevel(numeric)
-    logger.propagate = True
+    logger.propagate = bool(propagate)
     return logger
 
 

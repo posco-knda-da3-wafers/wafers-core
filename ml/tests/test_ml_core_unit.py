@@ -372,7 +372,8 @@ def test_gate_minimum_events_threshold():
     assert gate["verdict"] == "hold" and gate["reason"] == "평가 고장 수 부족"
 
 
-def test_gate_reason_lists_all_failures_and_logs(caplog):
+def test_gate_reason_lists_all_failures_and_logs(wafers_caplog):
+    caplog = wafers_caplog
     caplog.set_level(logging.INFO, logger="wafers.ml")
     bad = candidate(**{"20_tools__fa": 3.0, "19_tools__recall": .1})
     gate = promotion_gate(ACTIVE, bad, {"fit_holdout_isolation": False}, fa_cap=2.0)
@@ -392,14 +393,16 @@ def quality_frame(n=10, sensor=None):
 REQUIRED = ["tool", "checkpoint_time", "window_age_minutes", "FLOWCOOLPRESSURE"]
 
 
-def test_validate_input_passes_clean_frame_quietly(caplog):
+def test_validate_input_passes_clean_frame_quietly(wafers_caplog):
+    caplog = wafers_caplog
     caplog.set_level(logging.DEBUG, logger="wafers.ml")
     report = validate_input(quality_frame(), REQUIRED, critical_columns=["FLOWCOOLPRESSURE"])
     assert report["decision"] == "pass" and report["errors"] == [] and report["valid_record_ratio"] == 1.0
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
-def test_validate_input_holds_on_missing_critical_column_and_warns(caplog):
+def test_validate_input_holds_on_missing_critical_column_and_warns(wafers_caplog):
+    caplog = wafers_caplog
     caplog.set_level(logging.WARNING, logger="wafers.ml")
     frame = quality_frame().drop(columns="FLOWCOOLPRESSURE")
     report = validate_input(frame, REQUIRED, critical_columns=["FLOWCOOLPRESSURE"])
@@ -413,7 +416,8 @@ def test_validate_input_holds_on_missing_critical_column_and_warns(caplog):
 
 
 @pytest.mark.parametrize("nan_rows, decision", [(0, "pass"), (1, "pass"), (2, "hold")])
-def test_validate_input_valid_ratio_boundary_without_interpolation(nan_rows, decision, caplog):
+def test_validate_input_valid_ratio_boundary_without_interpolation(nan_rows, decision, wafers_caplog):
+    caplog = wafers_caplog
     caplog.set_level(logging.WARNING, logger="wafers.ml")
     sensor = np.ones(10)
     sensor[:nan_rows] = np.nan

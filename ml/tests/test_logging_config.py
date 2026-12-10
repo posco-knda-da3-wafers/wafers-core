@@ -102,32 +102,33 @@ def test_invalid_env_level_names_the_variable(monkeypatch):
 
 
 # ---------------------------------------------------------------- 필터·출력 위치 (caplog / capsys)
-def test_debug_filtered_at_info_and_emitted_at_debug(caplog):
+# caplog 는 conftest 의 wafers_caplog 로 받는다: "wafers.ml" 은 root 로 전파하지 않으므로 처리기를 직접 붙인다.
+def test_debug_filtered_at_info_and_emitted_at_debug(wafers_caplog):
     log = get_logger("tests.levels")
     configure_logging("INFO")
     log.debug("debug-hidden")
     log.info("info-shown")
     configure_logging("DEBUG")
     log.debug("debug-shown")
-    messages = [r.getMessage() for r in caplog.records if r.name == log.name]
+    messages = [r.getMessage() for r in wafers_caplog.records if r.name == log.name]
     assert messages == ["info-shown", "debug-shown"]
 
 
-def test_warning_level_drops_info_and_keeps_warning_error(caplog):
+def test_warning_level_drops_info_and_keeps_warning_error(wafers_caplog):
     log = get_logger("tests.levels")
     configure_logging("WARNING")
     log.info("info-hidden")
     log.warning("warn-shown")
     log.error("error-shown")
-    records = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == log.name]
+    records = [(r.levelname, r.getMessage()) for r in wafers_caplog.records if r.name == log.name]
     assert records == [("WARNING", "warn-shown"), ("ERROR", "error-shown")]
 
 
-def test_caplog_set_level_on_wafers_logger_reaches_children(caplog):
+def test_caplog_set_level_on_wafers_logger_reaches_children(wafers_caplog):
     configure_logging("ERROR")
-    caplog.set_level(logging.DEBUG, logger=ROOT_LOGGER_NAME)
+    wafers_caplog.set_level(logging.DEBUG, logger=ROOT_LOGGER_NAME)
     get_logger("mlops.gate").debug("child-debug")
-    assert [r.getMessage() for r in caplog.records] == ["child-debug"]
+    assert [r.getMessage() for r in wafers_caplog.records] == ["child-debug"]   # 한 번만 (중복 없음)
 
 
 def test_logs_go_to_stderr_and_stdout_stays_clean(capsys):
@@ -195,7 +196,90 @@ def test_force_removes_every_handler_on_wafers_logger(clean_logging):
     clean_logging.addHandler(logging.NullHandler())
     configure_logging(force=True)
     assert clean_logging.handlers == owned(clean_logging) and len(clean_logging.handlers) == 1
+    assert clean_logging.propagate is False
+
+
+# ---------------------------------------------------------------- root 처리기와 함께 쓸 때 (중복·stdout 누출 회귀)
+@pytest.fixture
+def root_stream_handler():
+    """logging.basicConfig(stream=...) 처럼 root 에 StreamHandler 를 다는 호출자·프레임워크를 흉내 낸다."""
+    root = logging.getLogger()
+    added, level = [], root.level
+
+    def attach(stream):
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(logging.Formatter("ROOT %(message)s"))
+        root.addHandler(handler)
+        root.setLevel(logging.DEBUG)
+        added.append(handler)
+        return handler
+
+    yield attach
+    for handler in added:
+        root.removeHandler(handler)
+    root.setLevel(level)
+
+
+def test_default_configure_stops_at_namespace_and_children_still_reach_it(clean_logging):
+    configure_logging()
+    assert clean_logging.propagate is False
+    child = get_logger("mlops.cycles")
+    assert child.propagate is True and child.parent is clean_logging
+
+
+def test_propagate_can_be_opted_in_explicitly(clean_logging):
+    configure_logging(propagate=True)
     assert clean_logging.propagate is True
+    configure_logging()                                     # 다시 부르면 기본(False)으로 돌아감
+    assert clean_logging.propagate is False
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("root_first", [True, False])
+def test_root_stderr_handler_does_not_duplicate_lines(capsys, root_stream_handler, force, root_first):
+    if root_first:
+        root_stream_handler(sys.stderr)                     # basicConfig(stream=sys.stderr) 후 configure
+    configure_logging("INFO", force=force)
+    if not root_first:
+        root_stream_handler(sys.stderr)                     # configure 후 프레임워크가 root 설정
+    get_logger("tests.dup").info("one-record")
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert len(err.splitlines()) == 1 and err.count("one-record") == 1 and "ROOT" not in err
+    assert LINE.match(err.strip())["msg"] == "one-record"
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("root_first", [True, False])
+def test_root_stdout_handler_cannot_leak_logs_into_stdout_json(capsys, root_stream_handler, force, root_first):
+    if root_first:
+        root_stream_handler(sys.stdout)                     # basicConfig(stream=sys.stdout)
+    configure_logging("DEBUG", force=force)
+    if not root_first:
+        root_stream_handler(sys.stdout)
+    log = get_logger("tests.leak")
+    log.debug("d-diag")
+    log.info("i-diag")
+    log.warning("w-diag")
+    log.error("e-diag")
+    print(json.dumps({"ok": True}))
+    out, err = capsys.readouterr()
+    assert out == '{"ok": true}\n' and json.loads(out) == {"ok": True}   # stdout 은 100% JSON
+    assert [LINE.match(line)["msg"] for line in err.splitlines()] == ["d-diag", "i-diag", "w-diag", "e-diag"]
+
+
+@pytest.mark.parametrize("target", ["stdout", "stderr"])
+def test_real_process_with_basic_config_keeps_json_and_single_log_line(target):
+    code = ("import json, logging, sys; "
+            f"logging.basicConfig(stream=sys.{target}, level=logging.DEBUG, format='ROOT %(message)s'); "
+            "from mlops.logging_config import configure_logging, get_logger; "
+            "configure_logging(); get_logger('tests.proc').info('diagnostic'); print(json.dumps({'ok': True}))")
+    env = {k: v for k, v in os.environ.items() if k not in ("WAFERS_LOG_LEVEL", "LOG_LEVEL")}
+    done = subprocess.run([sys.executable, "-B", "-c", code], cwd=ML_DIR, capture_output=True, text=True,
+                          encoding="utf-8", env=env, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == '{"ok": true}\n'
+    assert len(done.stderr.splitlines()) == 1 and LINE.match(done.stderr.strip())["msg"] == "diagnostic"
 
 
 def test_get_logger_names_live_under_wafers_ml():
