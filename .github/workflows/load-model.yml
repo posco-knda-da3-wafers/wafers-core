@@ -41,6 +41,9 @@ permissions:
 jobs:
   load:
     runs-on: ubuntu-latest
+    # EC2 접속 Secrets 는 production Environment 에만 있다 (보호 브랜치 main·develop 실행에서만 읽힘).
+    # 다른 브랜치에 push 한 워크플로는 이 Environment 를 쓸 수 없어 키를 꺼낼 수 없다.
+    environment: production
     # deploy.yml 과 같은 그룹: DB 재초기화 배포(down -v)와 적재가 동시에 돌지 않게 직렬화
     # (작업 단위로 둠: workflow_call 로 불릴 때 호출 쪽 워크플로와 그룹이 겹쳐 서로 기다리지 않게)
     concurrency:

@@ -103,16 +103,24 @@ def next_version(version: str, step: int = 1) -> str:
 
 
 def bundle_fa_cap(bundle, default: float = FA_CAP) -> float:
-    """기준 모델이 보정된 주간 오경보 목표(예: thr_p2_cal_1p5_fa_wk → 1.5).
+    """기준 모델이 보정된 P2 주간 오경보 목표 = 승격 게이트·후보 보정의 예산.
 
     후보를 챔피언과 다른 운영점(더 많은 오경보)으로 보정하면 F2 비교가 공정하지 않으므로,
     트리 수·가중치처럼 오경보 예산도 기준 모델 것을 그대로 쓴다.
+      1) thresholds.cal_fa_wk_p2 (01_train 이 실제 보정 목표를 기록, 예 3h12h FA_2.0 → 2.0)
+      2) 구형 6h24h manifest(horizons_hours 없음)의 키 이름 thr_p2_cal_1p5_fa_wk → 1.5
+         (3h12h 이후 manifest 는 이 키를 호환용으로만 남겨 이름이 목표와 다를 수 있어 읽지 않는다)
+      3) 기본값 FA_CAP
     """
     manifest = json.loads((Path(bundle) / "final_ensemble_manifest.json").read_text(encoding="utf-8"))
-    for key in manifest.get("thresholds", {}):
-        m = FA_TARGET_KEY.fullmatch(key)
-        if m:
-            return float(f"{m['a']}.{m['b']}")
+    thresholds = manifest.get("thresholds", {})
+    if thresholds.get("cal_fa_wk_p2") is not None:
+        return float(thresholds["cal_fa_wk_p2"])
+    if "horizons_hours" not in manifest:
+        for key in thresholds:
+            m = FA_TARGET_KEY.fullmatch(key)
+            if m:
+                return float(f"{m['a']}.{m['b']}")
     return float(default)
 
 
@@ -280,6 +288,11 @@ def train_candidate(data_dir, tool_bounds, template: Version, T: float, out_dir:
                                  "tree_count_selection": "기존 운영 트리 수·가중치 고정, 탐색·조기종료 없음"}
     for key in ("cal_start_frac", "cal_end_frac", "test_start_frac", "stage2_status"):
         manifest.pop(key, None)
+    # 보정 목표(오경보 예산)를 물려준다: 이 후보가 승격돼 다음 사이클의 기준이 돼도 같은 예산으로 판정한다.
+    manifest["thresholds"].update({"cal_fa_wk_p2": float(fa_cap)})
+    template_thr = json.loads((Path(template.bundle) / "final_ensemble_manifest.json").read_text(encoding="utf-8")).get("thresholds", {})
+    if template_thr.get("cal_fa_wk_p1") is not None:
+        manifest["thresholds"]["cal_fa_wk_p1"] = float(template_thr["cal_fa_wk_p1"])
     store.write_json("final_ensemble_manifest.json", manifest)
 
     # 임계값 보정: [T-.05, T) (T 직전 72시간 제외). 기존(챔피언) 임계값 주변의 사전 고정 경로에서만 고른다.

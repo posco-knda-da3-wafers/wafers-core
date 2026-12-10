@@ -345,12 +345,12 @@ def test_gate_promotes_when_equal_or_better_and_within_fa_cap():
 
 
 @pytest.mark.parametrize("changes, failed_check, label", [
-    ({"19_tools__fa": 2.01}, "integrated_fa_cap", "오경보 예산 초과"),
-    ({"20_tools__fa": float("nan")}, "integrated_fa_cap", "오경보 예산 초과"),
-    ({"20_tools__recall": .699}, "twenty_tool_recall_f2", "20대 재현율·F2 중 하나 이상 퇴행"),
-    ({"20_tools__recall": .80, "20_tools__f2": .59}, "twenty_tool_recall_f2", "20대 재현율·F2 중 하나 이상 퇴행"),
-    ({"19_tools__f2": .5999}, "nineteen_tool_recall_f2", "19대 재현율·F2 중 하나 이상 퇴행"),
-    ({"19_tools__recall": float("nan")}, "nineteen_tool_recall_f2", "19대 재현율·F2 중 하나 이상 퇴행"),
+    ({"19_tools__fa": 2.01}, "integrated_fa_cap", "19대 오경보 예산 초과(2.01/주 > 2)"),
+    ({"20_tools__fa": float("nan")}, "integrated_fa_cap", "20대 오경보 예산 초과(값 없음 > 2)"),
+    ({"20_tools__recall": .699}, "twenty_tool_recall_f2", "20대 재현율 퇴행(70.0% → 69.9%)"),
+    ({"20_tools__recall": .80, "20_tools__f2": .59}, "twenty_tool_recall_f2", "20대 F2 퇴행(0.600 → 0.590)"),
+    ({"19_tools__f2": .5999}, "nineteen_tool_recall_f2", "19대 F2 퇴행(0.600 → 0.600)"),
+    ({"19_tools__recall": float("nan")}, "nineteen_tool_recall_f2", "19대 재현율 퇴행(70.0% → 값 없음)"),
 ])
 def test_gate_holds_on_fa_cap_or_any_regression(changes, failed_check, label):
     gate = promotion_gate(ACTIVE, candidate(**changes), INTEGRITY, fa_cap=2.0)
@@ -369,7 +369,7 @@ def test_gate_holds_when_integrity_not_strictly_true(integrity):
 def test_gate_minimum_events_threshold():
     assert promotion_gate(ACTIVE, candidate(**{"20_tools__events": 30}), INTEGRITY, 2.0, min_events=30)["verdict"] == "promote"
     gate = promotion_gate(ACTIVE, candidate(**{"20_tools__events": 29}), INTEGRITY, 2.0, min_events=30)
-    assert gate["verdict"] == "hold" and gate["reason"] == "평가 고장 수 부족"
+    assert gate["verdict"] == "hold" and gate["reason"] == "평가 고장 수 부족(29건 < 30)"
 
 
 def test_gate_reason_lists_all_failures_and_logs(wafers_caplog):
@@ -377,7 +377,8 @@ def test_gate_reason_lists_all_failures_and_logs(wafers_caplog):
     caplog.set_level(logging.INFO, logger="wafers.ml")
     bad = candidate(**{"20_tools__fa": 3.0, "19_tools__recall": .1})
     gate = promotion_gate(ACTIVE, bad, {"fit_holdout_isolation": False}, fa_cap=2.0)
-    assert gate["reason"] == "오경보 예산 초과, 19대 재현율·F2 중 하나 이상 퇴행, 파이프라인 무결성 실패"
+    assert gate["reason"] == ("20대 오경보 예산 초과(3.00/주 > 2), 19대 재현율 퇴행(70.0% → 10.0%), "
+                              "파이프라인 무결성 실패(fit_holdout_isolation)")
     assert [(r.name, r.levelname) for r in caplog.records] == [("wafers.ml.mlops.gate", "WARNING")]
     caplog.clear()
     promotion_gate(ACTIVE, candidate(), INTEGRITY, fa_cap=2.0)
