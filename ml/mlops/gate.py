@@ -5,6 +5,10 @@
 """
 import math
 
+from .logging_config import get_logger
+
+LOGGER = get_logger(__name__)
+
 CHECK_LABELS = {
     "integrated_fa_cap": "오경보 예산 초과",
     "twenty_tool_recall_f2": "20대 재현율·F2 퇴행",
@@ -80,5 +84,10 @@ def promotion_gate(active, candidate, integrity, fa_cap=2.0, min_events=None):
         checks["minimum_evaluated_events"] = "minimum_evaluated_events" not in failed
     verdict = "promote" if not failures else "hold"
     reason = "모든 승격 조건 충족" if not failures else ", ".join(failure_text(f) for f in failures)
+    LOGGER.debug("승격 게이트 점검: %s (fa_cap=%s, min_events=%s)", checks, fa_cap, min_events)
+    if failures:
+        LOGGER.warning("승격 게이트 hold: %s", reason)
+    else:
+        LOGGER.info("승격 게이트 promote: %s", reason)
     return {"verdict": verdict, "checks": checks, "failures": failures, "integrity": integrity, "fa_cap": fa_cap,
             "min_events": min_events, "reason": reason}

@@ -21,6 +21,7 @@ from __future__ import annotations
 import gc
 import importlib
 import json
+import logging
 import re
 import shutil
 import sys
@@ -34,6 +35,7 @@ import pandas as pd
 from .demo import clean_json
 from .evaluation import alarm_run, evaluate, state_machine_equivalence, weekly_integrated_fa
 from .gate import promotion_gate
+from .logging_config import get_logger
 from .monitor import make_reference, monitor_drift
 from .pipeline import (alignment_check, bounds, bundle_config, integer_cut, load_preprocessors, predict, read_tool,
                        set_thresholds, subset)
@@ -45,6 +47,8 @@ from .runtime.features import FeaturePreprocessor, compute_core_features_for_too
 from .runtime.model import FAMILIES, COREEnsembleModel, fit_gbdt_unweighted, wrap_fitted_model
 from .storage import FileStorageAdapter
 from .validate_input import validate_input
+
+LOGGER = get_logger(__name__)
 
 # 사이클 경계. 1사이클(팀원 구현: 70~80% 운영 → .80 재학습 → 80~100% 평가)로 되돌리려면 ONE_CYCLE_BOUNDARIES 를 쓴다.
 CYCLE_BOUNDARIES = (.70, .80, .90, 1.0)
@@ -201,7 +205,7 @@ def compute_frames(data_dir, tool_bounds, preprocessors, read_frac, window, star
         del raw, events
     out = [pd.concat(parts, ignore_index=True) for parts in frames]
     alignment_check(out)
-    print(f"  피처 {label} 읽기<{read_frac:.2f} 시작≥{start_frac:.3f}: {len(out[0]):,}행 ({time.time() - t0:.0f}초)", flush=True)
+    LOGGER.info("피처 %s 읽기<%.2f 시작≥%.3f: %s행 (%.0f초)", label, read_frac, start_frac, f"{len(out[0]):,}", time.time() - t0)
     return out
 
 
@@ -243,7 +247,7 @@ def train_candidate(data_dir, tool_bounds, template: Version, T: float, out_dir:
         del raw, etch, events
     frames = [pd.concat(parts, ignore_index=True) for parts in frames]
     alignment_check(frames)
-    print(f"  학습 피처 T={T:.2f}: {len(frames[0]):,}행 ({time.time() - t0:.0f}초)", flush=True)
+    LOGGER.info("학습 피처 T=%.2f: %s행 (%.0f초)", T, f"{len(frames[0]):,}", time.time() - t0)
 
     models = {w: {family: [] for family in FAMILIES} for w in template_model.horizons}
     folds = []
@@ -266,7 +270,7 @@ def train_candidate(data_dir, tool_bounds, template: Version, T: float, out_dir:
                 fitted = fit_gbdt_unweighted(family, train, None, window_hours=w, seed=42, fixed_trees=trees)
                 models[w][family].append(wrap_fitted_model(family, fitted))
         folds.append({"fold": i + 1, "ref": ref, "rows": len(train), "per_tool_boundaries": boundaries})
-        print(f"  학습 fold{i + 1} (끝 {ref:.3f}): {len(train):,}행", flush=True)
+        LOGGER.info("학습 fold%d (끝 %.3f): %s행", i + 1, ref, f"{len(train):,}")
         del train
     candidate = COREEnsembleModel(features=list(CORE_FEATURES), models_by_w=models,
                                   fam_weights_by_w=template_model.fam_weights_by_w, fold_weights=template_model.fold_weights,
@@ -440,13 +444,13 @@ def run_cycles(base_release, data_dir, work_dir, releases_root, *, boundaries=CY
             if prev["gate"]["verdict"] == "promote" and not cyc["final"]:
                 timeline.append((s1, cand))
             results.append(prev)
-            print(f"[사이클 {k}] 완료된 결과 재사용: {name} → {prev['status']}", flush=True)
+            LOGGER.info("[사이클 %s] 완료된 결과 재사용: %s → %s", k, name, prev["status"])
             continue
         if max_cycles is not None and len(executed) >= max_cycles:
             remaining.append(name)               # 다음 실행에서 이어 함 (끝난 사이클 결과로 타임라인 복원)
             continue
         executed.append(name)
-        print(f"[사이클 {k}] T={T:.2f} 재학습 → [{s0:.2f},{s1:.2f}) 그림자 → {s1:.2f} 판정", flush=True)
+        LOGGER.info("[사이클 %s] T=%.2f 재학습 → [%.2f,%.2f) 그림자 → %.2f 판정", k, T, s0, s1, s1)
 
         # 1) 운영 감시: [b(k-1), T) 동안 운영된 버전 (재학습 사유 기록)
         operated = active_at(cyc["ops_window"][0])
@@ -491,7 +495,8 @@ def run_cycles(base_release, data_dir, work_dir, releases_root, *, boundaries=CY
                    "metrics": cand_eval["metrics"], "deployments": deployments}
         # 판정은 미래(T_next 이후)를 읽기 전에 파일로 고정한다.
         FileStorageAdapter(cdir).write_json("verdict.json", clean_json(verdict))
-        print(f"  판정 {name}: {gate['verdict']} ({gate['reason']}) → {status}", flush=True)
+        LOGGER.log(logging.INFO if gate["verdict"] == "promote" else logging.WARNING,
+                   "판정 %s: %s (%s) → %s", name, gate["verdict"], gate["reason"], status)
         if gate["verdict"] == "promote" and not cyc["final"]:
             timeline.append((s1, cand))
         del champ_frames, cand_frames, cand_slice, champ_slice

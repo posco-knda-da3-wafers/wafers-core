@@ -1,6 +1,6 @@
 # 이온밀 냉각계통 조기경보 ML (`ml/`)
 
-반도체 이온밀 식각장비 냉각계통(`pressure_low` + `leak`) 고장을 **6시간(P1) · 24시간(P2) 전**에 조기경보하고 원인을 진단하는 ML 패키지입니다.
+반도체 이온밀 식각장비 냉각계통(`pressure_low` + `leak`) 고장을 **3시간(P1) · 12시간(P2) 전**에 조기경보하고 원인을 진단하는 ML 패키지입니다.
 
 ## 설치 (3단계)
 
@@ -67,7 +67,28 @@ python ml/scripts/03_predict.py --raw-tool-parquet ml/data/interim/01M02.parquet
 
 - **입력 피처**: 총 **18피처** (고장 이력 8 + 10분 센서·PM 카운터 10, 폴드별 3개 전처리기 필수)
 - **모델 구조**: **LightGBM · XGBoost · CatBoost** × **3폴드** 무가중 로짓 가중 앙상블 (총 18개 네이티브 모델)
-- **임계값·성능** (70~100% 테스트, 전체 20대 통합 기준): `P1 0.180233` / `P2 0.273669` · **미탐 52건, 재현율 70.3%, 오경보 1.07/주**
+- **임계값·성능** (평가 구간 70~100%, 전체 20대 통합 기준):
+  - **기본 3h·12h (`FA 2.0/주`)**: `P1 0.081336` / `P2 0.127950` · 관측 재현율 **73.1% (`125/171`)**, 정밀도 **29.3% (`165/564`)**, **F2 0.562**, 주간 오경보 **1.68/주**, 선행 중앙 **5.65h**
+  - *(구형 6h·24h 기준선 `FA 1.5/주`: `P1 0.180233` / `P2 0.273669` · 관측 재현율 70.3% `123/175`, F2 0.629, 주간 오경보 1.07/주, 선행 중앙 11.75h)*
+
+## 로깅 및 단위 테스트
+
+- **표준 `logging` 설정 (`ml/mlops/logging_config.py`)**:
+  - `ml/mlops/`·`ml/scripts/` 전체가 Python 표준 `logging`을 사용하며, 레벨 우선순위는 `CLI --log-level > WAFERS_LOG_LEVEL > LOG_LEVEL > INFO`입니다(`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`).
+  - 진단 로그는 `stderr`로만 출력하고(`propagate=False`) CLI의 JSON 결과(`stdout`)와 분리해 파이프라인 출력을 보호합니다.
+- **오프라인 `pytest` 스위트 (`ml/tests/`, 총 175건)**:
+  - `ml/tests/test_logging_config.py` (71건): 로그 레벨 필터링, 환경변수/CLI 우선순위, `stderr`/`stdout` JSON 분리 및 루트 핸들러 중복 방지 회귀 검증
+  - `ml/tests/test_ml_core_unit.py` (45건): 18피처·3h/12h 설정, 경보 상태머신(2연속·12h 쿨다운·P1 승격·시간 공백 `hold`·배치/증분 일치), 사건 평가·F2, 승격 게이트, 입력 품질 검증
+  - 기존 MLOps 테스트 59건 (`test_mlops_smoke.py`, `test_mlops_cycles.py`, `test_retrain_next.py`)
+
+```powershell
+# 로그 레벨 지정 실행 예시
+python ml/scripts/02_evaluate.py --log-level DEBUG
+$env:LOG_LEVEL = "WARNING"; python ml/scripts/verify_run.py --help
+
+# ML·MLOps 전체 단위 테스트 실행 (완전 오프라인)
+python -m pytest ml/tests -q
+```
 
 ## 라이브러리 모듈 (`ml/scripts/`)
 

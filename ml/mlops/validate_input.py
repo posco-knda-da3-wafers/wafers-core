@@ -5,6 +5,10 @@
 import numpy as np
 import pandas as pd
 
+from .logging_config import get_logger
+
+LOGGER = get_logger(__name__)
+
 
 def validate_input(frame, required_columns, critical_columns=(), min_valid_ratio=0.90, audit_path=None):
     """입력을 수정하지 않고 검사 보고서를 만든다. audit_path가 있으면 JSON 사본도 저장한다."""
@@ -36,6 +40,10 @@ def validate_input(frame, required_columns, critical_columns=(), min_valid_ratio
               "required_missing": missing, "nan_counts": nan_counts, "inf_counts": inf_counts,
               "timestamps_monotonic": bool(monotonic), "errors": errors,
               "structural_nan_policy": "Allowed outside critical columns; model eligibility also requires last etch <=30 minutes"}
+    if errors:
+        LOGGER.warning("입력 품질 hold: %s (행 %d, 유효 비율 %.3f, 기준 %.2f)", ", ".join(errors), len(frame), ratio, min_valid_ratio)
+    else:
+        LOGGER.debug("입력 품질 통과: 행 %d, 유효 비율 %.3f", len(frame), ratio)
     if audit_path:
         from pathlib import Path
         from .storage import FileStorageAdapter

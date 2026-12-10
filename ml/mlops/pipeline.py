@@ -16,6 +16,9 @@ from .runtime.config import CORE_REQUIRED_RAW_COLUMNS, CORE_FEATURES, SHUTTER_CO
 from .runtime.data import load_tool_time_bounds, load_fault_events, slice_and_truncate_labels, hours_since_previous_event, build_checkpoint_times
 from .runtime.features import FeaturePreprocessor, compute_core_features_for_tool
 from .runtime.model import COREEnsembleModel, FAMILIES, fit_gbdt_unweighted, wrap_fitted_model
+from .logging_config import get_logger
+
+LOGGER = get_logger(__name__)
 
 
 RETRAIN_REFS = (.60, .675, .75)
@@ -100,8 +103,9 @@ def prepare_operations(data_dir, active_bundle, state_dir):
     active_frames = [[] for _ in range(3)]
     candidate_frames = [[] for _ in range(3)]
     audit, fit_audit = [], []
+    LOGGER.info("prepare operations <80%%: %d tools", len(tool_bounds))
     for tool, bound in sorted(tool_bounds.items()):
-        print(f"prepare <80% {tool}", flush=True)
+        LOGGER.debug("prepare <80%% %s", tool)
         raw, events = read_tool(data_dir, tool, bound, .80, audit, label_window_hours=label_window)
         etch = raw.loc[raw[SHUTTER_COLUMN] == 1].reset_index(drop=True)
         ev = events.event_time.to_numpy(dtype=float)
@@ -143,8 +147,9 @@ def extend_operations_tail(data_dir, active_bundle, state_dir):
     additions = [[] for _ in range(3)]
     existing = [pq.read_table(state.path(f"cache/active_ops_fold{i+1}.parquet")).to_pandas() for i in range(3)]
     tail_reads = []
+    LOGGER.info("resume operating tail <80%%")
     for tool, b in sorted(bounds(data_dir).items()):
-        print(f"resume operating tail <80% {tool}", flush=True)
+        LOGGER.debug("resume operating tail <80%% %s", tool)
         raw, events = read_tool(data_dir, tool, b, .8, tail_reads, label_window_hours=label_window)
         cut = b[0] + .8 * (b[1] - b[0])
         cp = operational_checkpoints(raw, events, cut)
@@ -214,7 +219,7 @@ def train_expanded(data_dir, active_bundle, state_dir):
         for w in original.horizons:
             for family in FAMILIES:
                 trees = int(original.locked_trees_by_w[w][family])
-                print(f"fit fold={i+1} horizon={w} family={family} trees={trees} rows={len(train)}", flush=True)
+                LOGGER.info("fit fold=%d horizon=%s family=%s trees=%d rows=%d", i + 1, w, family, trees, len(train))
                 fitted = fit_gbdt_unweighted(family, train, None, window_hours=w, seed=42, fixed_trees=trees)
                 models[w][family].append(wrap_fitted_model(family, fitted))
         per_tool = []
@@ -270,8 +275,9 @@ def prepare_future(data_dir, bundles, state_dir):
     windows = {name: max(map(int, bundle_config(bundle)["family_weights"])) for name, bundle in bundles.items()}
     frames = {name: [[] for _ in range(3)] for name in bundles}
     audit = []
+    LOGGER.info("shadow future: %s", ", ".join(bundles))
     for tool, b in sorted(bounds(data_dir).items()):
-        print(f"shadow future {tool}", flush=True)
+        LOGGER.debug("shadow future %s", tool)
         raw, events = read_tool(data_dir, tool, b, 1., audit, label_window_hours=max(windows.values()))
         for name in bundles:
             for i in range(3):

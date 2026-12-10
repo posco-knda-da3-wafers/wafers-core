@@ -19,6 +19,7 @@ GitHub Actions(.github/workflows/retrain.yml)가 정해진 주기마다 실행�
 """
 import argparse
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -31,6 +32,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ml"))
 
 from mlops.cycles import CYCLE_BOUNDARIES, run_cycles  # noqa: E402
+from mlops.logging_config import add_log_level_argument, configure_logging, get_logger  # noqa: E402
 from mlops.publish import PublishError, upload_release  # noqa: E402
 
 BASE_VERSION = "cooling_3h12h_v1.0"   # 3시간·12시간 모델(운영점 FA 2.0/주) → 승격 예산 2.0/주
@@ -40,6 +42,7 @@ STATE_ASSET = "state.tar.gz"
 DATA_DIR = REPO / "ml/data/interim"
 RELEASES = REPO / "outputs/releases"
 WORK = REPO / "outputs/mlops_runs/auto"
+LOGGER = get_logger("scripts.retrain_next")
 
 
 def gh(*args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -66,7 +69,8 @@ def set_output(**values: str) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
-    print("\n".join(f"output {line}" for line in lines))
+    for line in lines:
+        LOGGER.info("output %s", line)
 
 
 def upload_data() -> None:
@@ -78,7 +82,7 @@ def upload_data() -> None:
     else:
         gh("release", "create", DATA_TAG, *map(str, files), "--title", "MLOps 원천 데이터 v1", "--latest=false",
            "--notes", "주기 자동 재학습(retrain.yml) 입력: ml/data/interim 장비별 parquet·faults·manifest")
-    print(f"{DATA_TAG}: 파일 {len(files)}개 업로드")
+    LOGGER.info("%s: 파일 %d개 업로드", DATA_TAG, len(files))
 
 
 def all_done() -> bool:
@@ -100,7 +104,7 @@ def fetch_inputs(base_version: str) -> None:
             if all_done():
                 return
         else:
-            print("상태 없음: 첫 사이클부터 시작")
+            LOGGER.info("상태 없음: 첫 사이클부터 시작")
         gh("release", "download", f"model-{base_version}", "--pattern", f"{base_version}.tar.gz", "--dir", tmp)
         safe_extract(Path(tmp) / f"{base_version}.tar.gz", RELEASES)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -153,18 +157,19 @@ def run(a) -> int:
             for v in cycle_releases(done):
                 print(json.dumps(upload_release(v, REPO), ensure_ascii=False), flush=True)
         set_output(version="", remaining="0")
-        print("할 일 없음: 모든 사이클이 끝났습니다 (처음부터 다시 하려면 mlops-state 릴리스를 지움)")
+        LOGGER.info("할 일 없음: 모든 사이클이 끝났습니다 (처음부터 다시 하려면 mlops-state 릴리스를 지움)")
         return 0
     boundaries = tuple(float(x) for x in a.boundaries.split(","))
     summary = run_cycles(base_release, DATA_DIR, WORK, RELEASES, boundaries=boundaries, max_cycles=1)
     executed, remaining = summary["executed"], summary["remaining"]
     for c in summary["cycles"]:
-        print(f"사이클 {c['cycle']} {c['model_version']}: {c['verdict']} → {c['status']} ({c['reason']})")
+        LOGGER.log(logging.INFO if c["verdict"] == "promote" else logging.WARNING, "사이클 %s %s: %s → %s (%s)",
+                   c["cycle"], c["model_version"], c["verdict"], c["status"], c["reason"])
     print(json.dumps({"executed": executed, "remaining": remaining, "timeline": summary["timeline"]}, ensure_ascii=False))
 
     versions = cycle_releases(summary)
     if a.dry_run:
-        print(f"[dry-run] 업로드 생략: 상태({len(versions)}개 릴리스 포함), 새 릴리스 {executed or '없음'}")
+        LOGGER.info("[dry-run] 업로드 생략: 상태(%d개 릴리스 포함), 새 릴리스 %s", len(versions), executed or "없음")
     else:
         if executed:
             with tempfile.TemporaryDirectory() as tmp:
@@ -173,14 +178,16 @@ def run(a) -> int:
             print(json.dumps(upload_release(v, REPO), ensure_ascii=False), flush=True)
     set_output(version=executed[0] if executed else "", remaining=str(len(remaining)))
     if not executed:
-        print("할 일 없음: 모든 사이클이 끝났습니다 (처음부터 다시 하려면 mlops-state 릴리스를 지움)")
+        LOGGER.info("할 일 없음: 모든 사이클이 끝났습니다 (처음부터 다시 하려면 mlops-state 릴리스를 지움)")
     return 0
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    add_log_level_argument(p)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("upload-data", help=f"ml/data/interim 을 Release {DATA_TAG} 에 올림 (1회)")
+    up = sub.add_parser("upload-data", help=f"ml/data/interim 을 Release {DATA_TAG} 에 올림 (1회)")
+    add_log_level_argument(up, default=argparse.SUPPRESS)   # 하위 명령 뒤에 써도 같은 값
     r = sub.add_parser("run", help="다음 사이클 하나 실행")
     r.add_argument("--base-version", default=BASE_VERSION, help="기준(챔피언) 릴리스 버전")
     r.add_argument("--boundaries", default=",".join(f"{b:.2f}" for b in CYCLE_BOUNDARIES), help="사이클 경계")
@@ -189,14 +196,16 @@ def main() -> int:
     r.add_argument("--data-dir", type=Path, default=DATA_DIR)
     r.add_argument("--releases-root", type=Path, default=RELEASES, help="바꾸면 --dry-run 만 (기준 릴리스도 여기서 찾음)")
     r.add_argument("--work-dir", type=Path, default=WORK, help="진행 상태 폴더")
+    add_log_level_argument(r, default=argparse.SUPPRESS)
     a = p.parse_args()
+    configure_logging(a.log_level)
     try:
         if a.cmd == "upload-data":
             upload_data()
             return 0
         return run(a)
     except (PublishError, FileNotFoundError, FileExistsError, ValueError) as error:
-        print(f"실패: {error}", file=sys.stderr)
+        LOGGER.error("실패: %s", error)
         return 1
 
 

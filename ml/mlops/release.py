@@ -19,7 +19,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from .logging_config import get_logger
 from .storage import file_sha, fingerprint, tree_sha
+
+LOGGER = get_logger(__name__)
 
 SCHEMA_VERSION = 1
 STATUSES = ("candidate", "active", "archived", "rejected", "approved")
@@ -91,6 +94,7 @@ def package_release(
     if root.exists():
         if not overwrite:
             raise FileExistsError(f"릴리스 폴더가 이미 있습니다: {root} (--overwrite 로 다시 만들기)")
+        LOGGER.info("기존 릴리스 폴더를 다시 만듭니다 (--overwrite): %s", root)
         shutil.rmtree(root)
     tmp = root.with_name(f".{root.name}.tmp")  # 점으로 시작 → 적재기 --all 이 건너뜀
     if tmp.exists():
@@ -134,7 +138,9 @@ def package_release(
         except PermissionError:
             if attempt == 19:
                 raise
+            LOGGER.debug("릴리스 폴더 이름 바꾸기 재시도 %d/20: %s", attempt + 1, root)
             time.sleep(0.25)
+    LOGGER.info("릴리스 패키징 완료: %s (status=%s, cycle=%s) → %s", version, status, cycle, root)
     return root
 
 
