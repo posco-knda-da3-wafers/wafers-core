@@ -101,6 +101,7 @@ python ml/scripts/publish_release.py --version d0_unweighted_v1.1               
 | `ml/mlops/release.py`, `ml/scripts/package_release.py` | 릴리스 폴더(번들·CSV 4종·release.json·SHA256SUMS) 생성·검증 |
 | `ml/mlops/publish.py`, `ml/scripts/publish_release.py` | 로컬 적재 / GitHub Release 업로드 + Load model 실행 |
 | `ml/mlops/gate.py`, `monitor.py`, `recalibrate.py`, `evaluation.py` | 게이트·감시·임계값 보정·지표 |
+| `ml/mlops/logging_config.py` | Python 표준 `logging` 공용 설정 (`--log-level` · `WAFERS_LOG_LEVEL` · `LOG_LEVEL`, `stderr` 분리) |
 | `ml/mlops/runtime/` | 폴드별 전처리·예측·경보 상태머신 (scripts 와 같은 결과인지 검사함) |
 | `api/app/jobs/load_release.py` | 적재기 (sha 검증 → 한 트랜잭션 적재, 실패 시 전체 롤백) |
 | `api/app/routers/mlops.py` | 버전 목록·전환/롤백·KPI API |
@@ -112,7 +113,7 @@ python ml/scripts/publish_release.py --version d0_unweighted_v1.1               
 
 ## 검증
 ```powershell
-python -m pytest -q ml/tests                       # 사이클·게이트·누수·결정성·주기 재학습 상태 (test_mlops_cycles.py, test_retrain_next.py 등)
+python -m pytest -q ml/tests                       # ML 핵심·로깅 레벨·사이클·게이트·누수·결정성·주기 재학습 (175건: test_logging_config.py, test_ml_core_unit.py, test_mlops_cycles.py, test_retrain_next.py, test_mlops_smoke.py)
 $env:WAFERS_TEST_DATABASE_URL="postgresql://<user>:<pw>@127.0.0.1:5433/<db>"
 python -m pytest -q api/tests                      # 적재기·운영 이력 합성·전환 API (실제 PostgreSQL, 임시 DB 생성 후 삭제)
 ```

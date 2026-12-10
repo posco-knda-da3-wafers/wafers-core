@@ -24,6 +24,9 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ml"))
 
 from mlops.cycles import CYCLE_BOUNDARIES, MIN_EVAL_EVENTS, bundle_fa_cap, run_cycles  # noqa: E402
+from mlops.logging_config import add_log_level_argument, configure_logging, get_logger  # noqa: E402
+
+LOGGER = get_logger("scripts.run_cycles")
 
 
 def main() -> int:
@@ -41,17 +44,20 @@ def main() -> int:
     p.add_argument("--overwrite", action="store_true", help="같은 이름의 릴리스 폴더가 있으면 다시 만듦")
     p.add_argument("--max-cycles", type=int, default=None,
                    help="이번에 새로 돌릴 사이클 수 (주기 재학습은 1: 실행마다 다음 사이클 하나, 결과는 작업 폴더 summary.json)")
+    add_log_level_argument(p)
     a = p.parse_args()
+    configure_logging(a.log_level)
 
     boundaries = tuple(float(x) for x in a.boundaries.split(","))
     fa_cap = a.fa_cap if a.fa_cap is not None else bundle_fa_cap(a.base_release / "bundle")
     work = a.work_dir or (REPO / "outputs/mlops_runs" /
                           f"{a.base_release.resolve().name}_{'-'.join(f'{b:g}' for b in boundaries)}_fa{fa_cap:g}")
+    LOGGER.info("재학습 사이클 시작: 기준 %s, 경계 %s, 주간 오경보 예산 %g/주, 작업 폴더 %s", a.base_release, boundaries, fa_cap, work)
     summary = run_cycles(a.base_release, a.data_dir, work, a.releases_root, boundaries=boundaries, fa_cap=fa_cap,
                          min_events=a.min_events, overwrite=a.overwrite, package=not a.no_package,
                          max_cycles=a.max_cycles)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    print(f"\n작업 폴더: {work}")
+    LOGGER.info("작업 폴더: %s", work)
     return 0
 
 

@@ -21,7 +21,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ml"))
 
+from mlops.logging_config import add_log_level_argument, configure_logging, get_logger  # noqa: E402
 from mlops.publish import PublishError, dispatch_load, publish_local, upload_release  # noqa: E402
+
+LOGGER = get_logger("scripts.publish_release")
 
 
 def main() -> int:
@@ -35,12 +38,15 @@ def main() -> int:
     p.add_argument("--replace-asset", action="store_true", help="github: 같은 태그에 다른 파일이 있으면 교체")
     p.add_argument("--ref", default=None, help="github: 워크플로를 실행할 브랜치 (기본: 기본 브랜치)")
     p.add_argument("--compose-file", action="append", default=[], help="local: docker compose -f 파일 (여러 번 가능)")
+    add_log_level_argument(p)
     a = p.parse_args()
+    configure_logging(a.log_level)
 
     try:
         if a.target == "local":
             publish_local(a.version, REPO, dry_run=a.dry_run, force=a.force, actor=f"local:{getpass.getuser()}",
                           compose_files=a.compose_file)
+            LOGGER.info("로컬 적재 완료%s: %s", " (dry-run, 되돌림)" if a.dry_run else "", a.version)
             return 0
         uploaded = upload_release(a.version, REPO, replace_asset=a.replace_asset)
         print(json.dumps(uploaded, ensure_ascii=False), flush=True)
@@ -48,7 +54,7 @@ def main() -> int:
             run = dispatch_load(a.version, REPO, dry_run=a.dry_run, force=a.force, ref=a.ref, watch=not a.no_watch)
             print(json.dumps(run, ensure_ascii=False))
     except (PublishError, ValueError, FileNotFoundError) as error:
-        print(f"실패: {error}", file=sys.stderr)
+        LOGGER.error("실패: %s", error)
         return 1
     return 0
 

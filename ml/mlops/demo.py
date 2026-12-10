@@ -23,6 +23,9 @@ from .pipeline import (bundle_config, set_thresholds, prepare_operations, read_c
                        prepare_future, predict, bounds, alignment_check, extend_operations_tail)
 from .runtime.config import CORE_FEATURES, CORE_SENSOR_FEATURES
 from .policy import OPERATIONAL_POLICY, offline_benchmark, benchmark_for_report, benchmark_label
+from .logging_config import add_log_level_argument, get_logger
+
+LOGGER = get_logger(__name__)
 
 
 def clean_json(obj):
@@ -50,6 +53,7 @@ def parser(description):
     p.add_argument("--finalize-only", action="store_true", help="Rebuild reports from completed frozen evaluation evidence; never fit or retune")
     p.add_argument("--acknowledge-concurrent-dir", type=Path, action="append", default=[], help="Exact non-ML root confirmed as concurrent external work; retained in audit, never reported unchanged")
     p.add_argument("--acknowledgement-note", default="", help="Required explanation or coordination reference for acknowledged external work")
+    add_log_level_argument(p)
     return p
 
 
@@ -201,10 +205,11 @@ def shadow(args):
     for name, version, bundle, folds in (("active", "v1.0", store.path("seed"), frames["active"]),
                                          ("recal", "v1.0-recal", store.path("recalibrated"), frames["active"]),
                                          ("retrained", "v1.1", store.path("candidate"), frames["retrained"])):
-        print(f"evaluate silent shadow {version}", flush=True)
+        LOGGER.info("evaluate silent shadow %s", version)
         q = quality(folds[0], store.path(f"{name}_future_input_audit.json"))
         if q["decision"] != "pass":
             store.write_json("safe_hold.json", q)
+            LOGGER.error("미래 입력 검증 실패로 safe hold (%s): %s", version, ", ".join(q["errors"]))
             raise ValueError("Future input invalid; no promotion permitted")
         preds = predictions["active"] if name == "recal" else predict(bundle, folds)
         repeated = preds if name == "recal" else predict(bundle, [f.iloc[:200].copy() for f in folds])

@@ -16,8 +16,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .logging_config import get_logger
 from .release import archive_release, verify_release
 from .storage import file_sha
+
+LOGGER = get_logger(__name__)
 
 WORKFLOW = "load-model.yml"
 
@@ -67,6 +70,7 @@ def publish_local(version: str, repo_root: Path, *, dry_run: bool = False, force
         cmd.append("--dry-run")
     if force:
         cmd.append("--force")
+    LOGGER.info("로컬 적재 실행%s: %s", " (dry-run)" if dry_run else "", " ".join(cmd))
     _run(cmd, cwd=repo_root)
 
 
@@ -94,6 +98,7 @@ def upload_release(version: str, repo_root: Path, *, replace_asset: bool = False
                 "--latest=false", cwd=repo_root)
         finally:
             Path(notes).unlink(missing_ok=True)
+        LOGGER.info("GitHub Release 생성·업로드: %s (%s)", tag, archive.name)
         return {"tag": tag, "asset": archive.name, "sha256": digest, "uploaded": True}
 
     # 이미 있는 릴리스: 첨부 파일이 같으면 그대로, 다르면 --replace-asset 일 때만 교체(버전 불변성)
@@ -102,10 +107,12 @@ def upload_release(version: str, repo_root: Path, *, replace_asset: bool = False
         remote = Path(tmp) / archive.name
         same = remote.is_file() and file_sha(remote) == digest
     if same:
+        LOGGER.info("이미 같은 파일이 올라가 있어 건너뜀: %s (%s)", tag, archive.name)
         return {"tag": tag, "asset": archive.name, "sha256": digest, "uploaded": False}
     if not replace_asset:
         raise PublishError(f"{tag} 에 내용이 다른 {archive.name} 이 이미 있습니다. 새 버전 이름을 쓰거나 --replace-asset 으로 교체하세요")
     _gh("release", "upload", tag, str(archive), "--clobber", cwd=repo_root)
+    LOGGER.warning("기존 첨부 파일 교체 (--replace-asset): %s (%s)", tag, archive.name)
     return {"tag": tag, "asset": archive.name, "sha256": digest, "uploaded": True, "replaced": True}
 
 
@@ -133,7 +140,7 @@ def dispatch_load(version: str, repo_root: Path, *, dry_run: bool, force: bool, 
             break
     if run_id is None:
         raise PublishError("워크플로 실행을 찾지 못했습니다. GitHub Actions 탭에서 확인하세요")
-    print(f"load-model 실행: {url}", flush=True)
+    LOGGER.info("load-model 실행: %s", url)
     if watch:
         _run(["gh", "run", "watch", str(run_id), "--exit-status"], cwd=repo_root)
     return {"run_id": run_id, "url": url}

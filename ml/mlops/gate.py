@@ -1,6 +1,10 @@
 """후보를 활성화해도 되는지 판정한다. 하나라도 미충족이면 현재 모델을 유지한다(hold)."""
 import math
 
+from .logging_config import get_logger
+
+LOGGER = get_logger(__name__)
+
 CHECK_LABELS = {
     "integrated_fa_cap": "오경보 예산 초과",
     "twenty_tool_recall_f2": "20대 재현율·F2 중 하나 이상 퇴행",
@@ -37,5 +41,10 @@ def promotion_gate(active, candidate, integrity, fa_cap=1.5, min_events=None):
     failed = [k for k, ok in checks.items() if not ok]
     verdict = "promote" if not failed else "hold"
     reason = "모든 승격 조건 충족" if not failed else ", ".join(CHECK_LABELS[k] for k in failed)
+    LOGGER.debug("승격 게이트 점검: %s (fa_cap=%s, min_events=%s)", checks, fa_cap, min_events)
+    if failed:
+        LOGGER.warning("승격 게이트 hold: %s", reason)
+    else:
+        LOGGER.info("승격 게이트 promote: %s", reason)
     return {"verdict": verdict, "checks": checks, "integrity": integrity, "fa_cap": fa_cap,
             "min_events": min_events, "reason": reason}

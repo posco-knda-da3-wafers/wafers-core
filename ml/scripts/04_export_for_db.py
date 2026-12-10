@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import time
 from pathlib import Path
 
@@ -59,6 +60,14 @@ from evaluate import compute_matched_onset_mask
 from explain import EnsembleTreeSHAPExplainer
 from features import load_or_build_fold_frames
 from model import D0EnsembleModel
+
+# 공용 진단 로그 설정 (ml/mlops/logging_config.py): 로그는 stderr, --log-level 로 수준 조절
+_ML_DIR = str(Path(__file__).resolve().parents[1])
+if _ML_DIR not in sys.path:
+    sys.path.append(_ML_DIR)
+from mlops.logging_config import add_log_level_argument, configure_logging, get_logger  # noqa: E402
+
+LOGGER = get_logger("scripts.04_export_for_db")
 
 _UNSET_SENTINEL = -1e17
 
@@ -234,7 +243,7 @@ def export_frames_for_db(
         "r4_triggered": r4_arr,
     })
     pred_df.to_csv(out_dir / "predictions.csv", index=False, encoding="utf-8")
-    print(f"  [1/4] predictions.csv 저장: {len(pred_df):,}행 ({time.time() - t0:.1f}초)", flush=True)
+    LOGGER.info("[1/4] predictions.csv 저장: %s행 (%.1f초)", f"{len(pred_df):,}", time.time() - t0)
 
     # ------------------------------------------------------------------
     # 2. 증분 step() 순회로 전체 발령 + parent_alarm_id + 최종 alarm_state 확보
@@ -411,7 +420,7 @@ def export_frames_for_db(
 
     alarms_out = pd.DataFrame(alarm_rows)
     alarms_out.to_csv(out_dir / "alarms.csv", index=False, encoding="utf-8")
-    print(f"  [2/4] alarms.csv 저장: {len(alarms_out):,}행 ({time.time() - t0:.1f}초)", flush=True)
+    LOGGER.info("[2/4] alarms.csv 저장: %s행 (%.1f초)", f"{len(alarms_out):,}", time.time() - t0)
 
     cause_cols = [
         "alarm_id", "model_version", "feature", "rank_in_group", "feature_group",
@@ -420,7 +429,7 @@ def export_frames_for_db(
     ]
     causes_out = pd.DataFrame(cause_rows)[cause_cols]
     causes_out.to_csv(out_dir / "alarm_causes.csv", index=False, encoding="utf-8")
-    print(f"  [3/4] alarm_causes.csv 저장: {len(causes_out):,}행 ({time.time() - t0:.1f}초)", flush=True)
+    LOGGER.info("[3/4] alarm_causes.csv 저장: %s행 (%.1f초)", f"{len(causes_out):,}", time.time() - t0)
 
     # ------------------------------------------------------------------
     # 4. alarm_state_final.csv (20대 최종 상태)
@@ -445,7 +454,7 @@ def export_frames_for_db(
         })
     state_out = pd.DataFrame(state_rows)
     state_out.to_csv(out_dir / "alarm_state_final.csv", index=False, encoding="utf-8")
-    print(f"  [4/4] alarm_state_final.csv 저장: {len(state_out):,}행 (총 {time.time() - t0:.1f}초)", flush=True)
+    LOGGER.info("[4/4] alarm_state_final.csv 저장: %s행 (총 %.1f초)", f"{len(state_out):,}", time.time() - t0)
 
     return {
         "predictions": len(pred_df),
@@ -470,11 +479,13 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--manifest-path", type=Path, default=None)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--model-version", type=str, default="cooling_3h12h_v1.0")
+    add_log_level_argument(ap)
     return ap.parse_args()
 
 
 def main() -> None:
     args = _parse_args()
+    configure_logging(args.log_level)
     manifest_p = args.manifest_path or (
         args.interim_dir / "manifest.json"
         if (args.interim_dir / "manifest.json").exists()

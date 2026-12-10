@@ -1,13 +1,18 @@
 """Thin command adapters around the same tested library used by the demo."""
 import json
 from .demo import parser, run, retrain, freeze, shadow, promotion_and_rollback, clean_json
+from .logging_config import configure_logging, get_logger
 from .storage import FileStorageAdapter
 from .monitor import monitor_drift
 from .pipeline import read_cached_folds
 
+LOGGER = get_logger(__name__)
+
 
 def main(command):
     args = parser(f"Portable MLOps: {command}").parse_args()
+    configure_logging(args.log_level)
+    LOGGER.info("MLOps 명령 시작: %s (state_dir=%s)", command, args.state_dir)
     if command == "rolling":
         run(args)
     elif command == "retrain":
