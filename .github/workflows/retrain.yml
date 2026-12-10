@@ -12,8 +12,8 @@ on:
     # 매월 1일 00:00 KST = 전달 말일 15:00 UTC. cron 은 말일 지정이 안 돼 28~31일 15:00 UTC 에 깨어나고,
     # 아래 when 작업이 한국 날짜가 1일인 날만 진행시킨다.
     # 시연 때는 짧은 주기로 잠깐 바꾸고 when 의 날짜 확인을 건너뛰게(DEMO_EVERY_RUN=true) 한 뒤 되돌린다.
-    # [시연 중] 30분마다 실행. 원래: cron "0 15 28-31 * *", DEMO_EVERY_RUN "false"
-    - cron: "*/15 * * * *"
+    # [시연 중] 15분마다(매시 5·20·35·50분) 실행. 원래: cron "0 15 28-31 * *", DEMO_EVERY_RUN "false"
+    - cron: "5,20,35,50 * * * *"
   workflow_dispatch: {}
 
 concurrency:
