@@ -9,7 +9,7 @@ main 머지(push)       → 배포(deploy.yml): EC2 SSH → 코드 갱신 → co
                                          └ 실패 시 이전 커밋으로 자동 롤백, 워크플로는 실패로 표시
 모델 릴리스(로컬)     → publish_release.py: GitHub Release(model-<버전>) 업로드 → 모델 적재(load-model.yml) 실행
                                          → EC2 로 전송 → 시험 적재(dry-run) → 실제 적재 → /health/db 확인
-주기 재학습(retrain.yml)→ 매월 1일 00:00 KST: 러너가 다음 사이클 재학습·판정 → model-<버전> 업로드
+주기 재학습(retrain.yml)→ 매월 1일 00:00 KST EC2 cron 이 실행 요청: 러너가 다음 사이클 재학습·판정 → model-<버전> 업로드
                                          → load-model.yml 호출 → EC2 적재 (사람 실행 없음)
 ```
 
@@ -77,16 +77,26 @@ python ml/scripts/publish_release.py --version <버전>             # 실제 적
 
 ## 주기 자동 재학습 (Actions 탭 → Retrain (scheduled))
 학습은 GitHub 러너(공개 저장소 4코어·16GB)에서, EC2 는 적재만 합니다. 세부: [ml/mlops/README.md](../ml/mlops/README.md#주기-자동-재학습-githubworkflowsretrainyml-mlscriptsretrain_nextpy)
-- 주기: 매월 1일 00:00 KST. cron 은 말일을 지정할 수 없어 `0 15 28-31 * *`(UTC)에 깨어나고, `when` 작업이 한국 날짜가 1일일 때만 진행합니다. GitHub 스케줄은 부하에 따라 수 분~수십 분 늦을 수 있습니다.
+- 주기: 매월 1일 00:00 KST. **EC2 cron** 이 [ops/ec2/trigger-retrain.sh](../ops/ec2/trigger-retrain.sh) 로 GitHub API 에 실행을 요청합니다(workflow_dispatch, develop). GitHub `schedule` 은 시각 보장이 없고 이 저장소에서 실제로 실행되지 않아 쓰지 않습니다. 둘을 함께 두면 같은 날 두 번 돌아 사이클 2개가 진행되므로 `retrain.yml` 에는 schedule 이 없습니다.
 - 실행 1회 = 다음 재생 사이클 하나(데이터 시간 약 6주). 끝난 뒤의 실행은 "할 일 없음"으로 바로 끝납니다.
-- 버튼(수동 실행)과 스케줄은 `retrain.yml` 이 main 에 있어야 동작합니다. 추가 Secrets 없음(적재는 기존 EC2 Secrets 를 `secrets: inherit` 로 씀).
+- 수동 실행: Actions → Retrain (scheduled) → Run workflow. 워크플로는 기본 브랜치(develop) 파일로 돕니다. 적재는 `production` Environment 의 EC2 Secrets 를 `secrets: inherit` 로 씁니다.
+
+### EC2 cron 설치 (1회)
+1. 토큰: GitHub → Settings → Developer settings → Fine-grained tokens. Resource owner `posco-knda-da3-wafers`, 저장소 `wafers-core` 만, 권한 **Actions: Read and write** 만. 만료는 운영 기간에 맞춰(만료되면 로그에 `HTTP 401`, 재발급 후 같은 파일에 덮어쓰기).
+2. EC2 에 토큰 저장(화면·기록에 남지 않게):
+   `mkdir -p ~/.config/wafers && read -rs T && printf %s "$T" > ~/.config/wafers/retrain-token && chmod 600 ~/.config/wafers/retrain-token && unset T`
+3. 스크립트 복사(로컬): `scp -i <pem> ops/ec2/trigger-retrain.sh ubuntu@<EC2>:bin/trigger-retrain.sh` → EC2 `chmod 755 ~/bin/trigger-retrain.sh`
+4. `crontab -e` 에 한 줄(EC2 는 UTC): `0 15 28-31 * * /home/ubuntu/bin/trigger-retrain.sh --kst-first-only # wafers-retrain`
+   28~31일 15:00 UTC 에 깨어나 한국 날짜가 1일일 때만 요청합니다.
+- 기록: `~/wafers-retrain-trigger.log` (`요청 성공 (HTTP 204)` / 실패 코드).
+- 끄기: `crontab -l | grep -v wafers-retrain | crontab -`
 
 ### 준비와 첫 시연 순서
 1. 로컬(gh 로그인): `python ml/scripts/retrain_next.py upload-data` → Release `mlops-data-v1` 에 원천 데이터 업로드(1회).
 2. 기준 버전 업로드: `python ml/scripts/publish_release.py --version cooling_3h12h_v1.0 --no-load` (3시간·12시간 모델, 승격 예산 2.0/주. 자동 재학습 기준 = `retrain_next.py` 의 `BASE_VERSION`).
 3. main 머지 → Deploy(`reset_db`) → Load model 로 **v1.0 만** 적재. v1.1·v1.2 는 손으로 올리지 않습니다(자동 재학습이 만듭니다. 같은 이름의 다른 파일이 이미 있으면 업로드가 거부됨).
 4. Actions → Retrain (scheduled) → Run workflow: v1.1 생성·판정 → 업로드 → EC2 적재. 실행 요약(Summary)에 판정 결과가 남습니다.
-5. 스케줄 실행 확인(선택): `retrain.yml` 의 cron 을 `"0 * * * *"`, `DEMO_EVERY_RUN: "true"` 로 바꿔 main 에 반영 → 다음 정각에 v1.2 가 사람 없이 생성·적재 → 확인 후 원래 값으로 되돌립니다.
+5. 자동 실행 확인(선택): EC2 crontab 에 몇 분 뒤 시각의 1회 줄을 추가(`분 시 일 월 * /home/ubuntu/bin/trigger-retrain.sh # wafers-test`, UTC) → 그 시각에 다음 버전이 사람 없이 생성·적재 → 확인 후 `crontab -l | grep -v wafers-test | crontab -` 로 삭제.
 6. 대시보드 모델 정보 창에서 v1.1·v1.2(판정·사유) 확인 → 강제 전환 시연.
 - 처음부터 다시: Release `mlops-state`, `model-cooling_3h12h_v1.1`, `model-cooling_3h12h_v1.2` 를 지우고, EC2 의 `outputs/releases/cooling_3h12h_v1.1`·`v1.2` 폴더도 지운 뒤(재초기화가 폴더의 모든 릴리스를 다시 적재함) Deploy(`reset_db`) → 4부터.
 - 기준 모델을 바꿀 때(예: 6h24h `d0_unweighted` → 3h12h `cooling_3h12h`): `mlops-state` 삭제(계획이 달라 그대로면 재학습이 거부됨), EC2 `outputs/releases/` 의 이전 기준 계열 폴더를 백업 위치로 옮김(재초기화 때 두 기준이 함께 활성되지 않게) → 2부터.

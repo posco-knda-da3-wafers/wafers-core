@@ -41,7 +41,7 @@ python ml/scripts/publish_release.py --version cooling_3h12h_v1.1               
 ## 주기 자동 재학습 (`.github/workflows/retrain.yml`, `ml/scripts/retrain_next.py`)
 사람이 실행하지 않아도 정해진 주기마다 **다음 사이클 하나**를 러너에서 재학습하고 EC2 DB 에 적재한다.
 ```
-매월 1일 00:00 KST (schedule) 또는 Actions 탭 수동 실행
+매월 1일 00:00 KST (EC2 cron → GitHub API workflow_dispatch, ops/ec2/trigger-retrain.sh) 또는 Actions 탭 수동 실행
  → [러너] mlops-state 받기 → (남은 사이클 있으면) 기준 릴리스·원천 데이터 받기
  → run_cycles --max-cycles 1: 재학습 → 그림자 평가 → 게이트 판정 → 릴리스
  → mlops-state 저장 → model-<버전> 업로드 → [load-model.yml] EC2 적재(시험 적재 → 실제 적재)
