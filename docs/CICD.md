@@ -9,6 +9,8 @@ main 머지(push)       → 배포(deploy.yml): EC2 SSH → 코드 갱신 → co
                                          └ 실패 시 이전 커밋으로 자동 롤백, 워크플로는 실패로 표시
 모델 릴리스(로컬)     → publish_release.py: GitHub Release(model-<버전>) 업로드 → 모델 적재(load-model.yml) 실행
                                          → EC2 로 전송 → 시험 적재(dry-run) → 실제 적재 → /health/db 확인
+주기 재학습(retrain.yml)→ 매월 1일 00:00 KST: 러너가 다음 사이클 재학습·판정 → model-<버전> 업로드
+                                         → load-model.yml 호출 → EC2 적재 (사람 실행 없음)
 ```
 
 - PR 머지는 사람이 직접 합니다. 자동인 것은 main 에 반영된 뒤의 배포입니다.
@@ -62,7 +64,7 @@ python ml/scripts/publish_release.py --version <버전>             # 실제 적
 ```
 - 업로드: `outputs/releases/<버전>/` 을 `<버전>.tar.gz` 로 묶어 GitHub Release `model-<버전>` 에 첨부합니다. 같은 태그에 내용이 다른 파일이 이미 있으면 거부합니다(`--replace-asset` 로만 교체).
 - 워크플로: 러너가 첨부 파일을 받아 압축 경로·`SHA256SUMS` 를 검증 → EC2 로 scp → 임시 폴더(`outputs/releases/.incoming-<실행번호>`)에 풀어 **시험 적재(dry-run)** → `dry_run=false` 면 제자리로 옮겨 실제 적재. 실패하면 이전 릴리스 폴더를 되돌리고 DB 는 적재기 트랜잭션이 되돌립니다.
-- `deploy.yml` 과 같은 동시 실행 그룹(`deploy-prod`)이라 배포와 겹치지 않습니다.
+- `deploy.yml` 과 같은 동시 실행 그룹(`deploy-prod`, 적재 작업 단위)이라 배포와 겹치지 않습니다. `retrain.yml` 이 `workflow_call` 로 호출해도 같습니다.
 - 접속 키는 GitHub Secrets 에만 있습니다. 실행 기록(누가·언제·어떤 버전)은 Actions 이력과 DB `model_events`(`actor=gh:<계정>`)에 남습니다.
 - 수동 실행 입력: `version`, `dry_run`(기본 true), `force`(같은 버전 이름에 다른 모델 묶음 교체).
 
@@ -72,6 +74,21 @@ python ml/scripts/publish_release.py --version <버전>             # 실제 적
 3. **Load model** 을 `version=<기준 버전>`, `dry_run=true` 로 실행해 확인한 뒤 `dry_run=false` 로 다시 실행합니다. 2~3 사이에는 대시보드가 비어 있습니다.
 4. 재학습 버전(`run_cycles.py` 결과)은 **부모부터** 차례로 적재합니다 (예: v1.0 → v1.1 → v1.2). 부모가 DB 에 없으면 적재기가 거부합니다.
 5. t3.micro(1GB) 확인: 첫 적재 중·후 `free -h`, `docker stats --no-stream`, `docker inspect wafers-api wafers-db --format '{{.Name}} OOMKilled={{.State.OOMKilled}}'`. 적재가 죽거나 OOMKilled 면 swap(1~2GB)을 추가하고 다시 적재합니다 (적재는 한 트랜잭션이라 반쯤 들어가지 않음).
+
+## 주기 자동 재학습 (Actions 탭 → Retrain (scheduled))
+학습은 GitHub 러너(공개 저장소 4코어·16GB)에서, EC2 는 적재만 합니다. 세부: [ml/mlops/README.md](../ml/mlops/README.md#주기-자동-재학습-githubworkflowsretrainyml-mlscriptsretrain_nextpy)
+- 주기: 매월 1일 00:00 KST. cron 은 말일을 지정할 수 없어 `0 15 28-31 * *`(UTC)에 깨어나고, `when` 작업이 한국 날짜가 1일일 때만 진행합니다. GitHub 스케줄은 부하에 따라 수 분~수십 분 늦을 수 있습니다.
+- 실행 1회 = 다음 재생 사이클 하나(데이터 시간 약 6주). 끝난 뒤의 실행은 "할 일 없음"으로 바로 끝납니다.
+- 버튼(수동 실행)과 스케줄은 `retrain.yml` 이 main 에 있어야 동작합니다. 추가 Secrets 없음(적재는 기존 EC2 Secrets 를 `secrets: inherit` 로 씀).
+
+### 준비와 첫 시연 순서
+1. 로컬(gh 로그인): `python ml/scripts/retrain_next.py upload-data` → Release `mlops-data-v1` 에 원천 데이터 업로드(1회).
+2. 기준 버전 업로드: `python ml/scripts/publish_release.py --version d0_unweighted_v1.0 --no-load`.
+3. main 머지 → Deploy(`reset_db`) → Load model 로 **v1.0 만** 적재. v1.1·v1.2 는 손으로 올리지 않습니다(자동 재학습이 만듭니다. 같은 이름의 다른 파일이 이미 있으면 업로드가 거부됨).
+4. Actions → Retrain (scheduled) → Run workflow: v1.1 생성·판정 → 업로드 → EC2 적재. 실행 요약(Summary)에 판정 결과가 남습니다.
+5. 스케줄 실행 확인(선택): `retrain.yml` 의 cron 을 `"0 * * * *"`, `DEMO_EVERY_RUN: "true"` 로 바꿔 main 에 반영 → 다음 정각에 v1.2 가 사람 없이 생성·적재 → 확인 후 원래 값으로 되돌립니다.
+6. 대시보드 모델 정보 창에서 v1.1·v1.2(판정·사유) 확인 → 강제 전환 시연.
+- 처음부터 다시: Release `mlops-state`, `model-d0_unweighted_v1.1`, `model-d0_unweighted_v1.2` 를 지우고, EC2 의 `outputs/releases/d0_unweighted_v1.1`·`v1.2` 폴더도 지운 뒤(재초기화가 폴더의 모든 릴리스를 다시 적재함) Deploy(`reset_db`) → 4부터.
 
 ## 모델 버전 전환 (대시보드)
 대시보드 모델 정보 창에서 `POST /api/v1/models/{버전}/activate` 로 전환·롤백합니다 (규칙: [MLOPS_RELEASE.md](MLOPS_RELEASE.md#버전-전환-post-apiv1modelsversionactivate)).

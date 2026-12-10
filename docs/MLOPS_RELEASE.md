@@ -91,6 +91,9 @@ docker compose exec -T api python -m app.jobs.load_release --all /app/releases -
 
 ## EC2 에 올리기 (GitHub Release + Actions)
 
+> 재학습 버전은 보통 **주기 자동 재학습**(`.github/workflows/retrain.yml`)이 러너에서 만들어 아래 업로드·적재까지 대신한다.
+> 손으로 올리는 것은 기준 버전과 예외 상황뿐이다. 절차: [CICD.md](CICD.md#주기-자동-재학습-actions-탭--retrain-scheduled)
+
 ```bash
 python ml/scripts/publish_release.py --version v1.1 --target local --dry-run   # 로컬 compose 에서 먼저 확인
 python ml/scripts/publish_release.py --version v1.1 --dry-run                  # EC2 시험 적재 (DB 변화 없음)

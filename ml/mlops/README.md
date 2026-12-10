@@ -1,7 +1,8 @@
 # 경량 MLOps (재생 기반 재학습 · PostgreSQL 레지스트리)
 
 실시간 수집이 불가해 수집된 데이터의 시간축을 순차 공개하며 "데이터 유입"을 가정한다(재생 시뮬레이션).
-학습·추론은 로컬 PC, EC2(t3.micro)는 적재·전환·조회만 한다. **MLflow 는 쓰지 않는다** — PostgreSQL 이 유일한 레지스트리다.
+학습·추론은 **GitHub Actions 러너(주기 자동 재학습)** 또는 로컬 PC, EC2(t3.micro)는 적재·전환·조회만 한다(학습·서빙 분리).
+**MLflow 는 쓰지 않는다** — PostgreSQL 이 유일한 레지스트리다.
 
 ## 한눈에 보기
 | 무엇 | 어디에 |
@@ -37,12 +38,33 @@ python ml/scripts/publish_release.py --version d0_unweighted_v1.1 --dry-run     
 python ml/scripts/publish_release.py --version d0_unweighted_v1.1               # EC2: 실제 적재 (gh 로그인 필요)
 ```
 
+## 주기 자동 재학습 (`.github/workflows/retrain.yml`, `ml/scripts/retrain_next.py`)
+사람이 실행하지 않아도 정해진 주기마다 **다음 사이클 하나**를 러너에서 재학습하고 EC2 DB 에 적재한다.
+```
+매월 1일 00:00 KST (schedule) 또는 Actions 탭 수동 실행
+ → [러너] mlops-state 받기 → (남은 사이클 있으면) 기준 릴리스·원천 데이터 받기
+ → run_cycles --max-cycles 1: 재학습 → 그림자 평가 → 게이트 판정 → 릴리스
+ → mlops-state 저장 → model-<버전> 업로드 → [load-model.yml] EC2 적재(시험 적재 → 실제 적재)
+```
+| GitHub Release | 내용 | 누가 올리나 |
+|---|---|---|
+| `mlops-data-v1` | 원천 데이터 `ml/data/interim` (parquet 20개 + faults + manifest, 1.6GB) | 1회: `python ml/scripts/retrain_next.py upload-data` |
+| `model-<기준 버전>` | 기준(챔피언) 릴리스 | 1회: `publish_release.py --version <기준 버전>` |
+| `mlops-state` | `state.tar.gz` = 작업 폴더(끝난 사이클·후보 번들) + 사이클이 만든 릴리스 | 실행마다 교체 |
+| `model-<새 버전>` | 이번 사이클 결과 | 실행마다 |
+
+- 주기: 실행 1회 = 데이터 시간 10%(장비별 34~49일, 평균 약 6주) 진행. 경계 .70/.80/.90/1.0 → 실행 2회로 끝나고, 이후 실행은 데이터를 받지 않고 "할 일 없음"으로 끝난다.
+- 처음부터 다시: `mlops-state` 릴리스와 사이클이 만든 `model-<버전>` 릴리스를 지운다(같은 버전 이름의 다른 파일은 업로드가 거부됨).
+- 복구: 상태를 먼저 저장하고 릴리스를 올리므로, 업로드가 실패해도 다음 실행이 다시 올린다. 적재(load) 작업만 실패하면 그 실행의 **Re-run failed jobs** 로 다시 적재한다.
+- 로컬 시험(업로드 없음): `python ml/scripts/retrain_next.py run --dry-run --releases-root <임시> --work-dir <임시>` (기준 릴리스를 임시 폴더에 복사해 둠).
+- 러너 사양: 공개 저장소 ubuntu-latest 4코어·16GB. 학습 의존성은 `ml/requirements-train.txt` 로 고정.
+
 ## 재학습 사이클 규칙 (`ml/mlops/cycles.py`)
 - 경계는 설정값(`CYCLE_BOUNDARIES` / `--boundaries`). 사이클 k: `b[k]` 에서 재학습, `[b[k], b[k+1])` 그림자 평가, `b[k+1]` 에서 판정.
 - 누수 방지: 학습 폴드 끝 `T-.20, T-.125, T-.05`, 전처리 통계도 폴드 끝 72시간 전까지, 임계값 보정 `[T-.05, T)`, 그림자 평가는 `T_next` 까지만 읽음, 평가 끝 48시간(라벨 성숙)은 제외. 트리 수·가중치는 기준 모델 고정(탐색 없음).
 - 오경보 예산은 **기준 번들의 보정 목표**(d0: `thr_p2_cal_1p5_fa_wk` → 1.5/주). 후보 임계값 보정과 게이트 상한에 같은 값.
 - 판정 → 릴리스 상태: 중간 사이클 승격 = `active` + 다음 경계부터 설비별 교대 기록, 마지막 사이클 승격 = `approved`, 그 외 `rejected`.
-- 같은 `--work-dir` 로 다시 실행하면 끝난 사이클은 건너뛴다.
+- 같은 `--work-dir` 로 다시 실행하면 끝난 사이클은 건너뛴다. `--max-cycles 1` 이면 다음 사이클 하나만 돌린다(주기 재학습).
 
 ## 승격 게이트 (`ml/mlops/gate.py`) — 모두 통과해야 승격
 1. 통합 주간 오경보 ≤ 예산: 20대와 `03M02` 제외 19대 모두.
@@ -82,14 +104,15 @@ python ml/scripts/publish_release.py --version d0_unweighted_v1.1               
 | `ml/mlops/runtime/` | 폴드별 전처리·예측·경보 상태머신 (scripts 와 같은 결과인지 검사함) |
 | `api/app/jobs/load_release.py` | 적재기 (sha 검증 → 한 트랜잭션 적재, 실패 시 전체 롤백) |
 | `api/app/routers/mlops.py` | 버전 목록·전환/롤백·KPI API |
-| `.github/workflows/load-model.yml` | EC2 적재 워크플로 |
+| `.github/workflows/load-model.yml` | EC2 적재 워크플로 (수동 실행 + retrain.yml 에서 호출) |
+| `.github/workflows/retrain.yml`, `ml/scripts/retrain_next.py`, `ml/requirements-train.txt` | 주기 자동 재학습 (러너) |
 
 팀원 1사이클 데모(파일 레지스트리 `registry/state.json` 기반): `05_monitor_drift.py`, `06_retrain_and_gate.py`, `07_shadow_eval.py`, `run_rolling_demo.py`, `verify_run.py`, `rollback.py`, `run_mlops_bridge.py`.
 로컬 실험용으로만 남아 있고 배포·DB·대시보드 경로에서는 쓰지 않는다 (API 는 5단계에서 DB 기반으로 교체됨).
 
 ## 검증
 ```powershell
-python -m pytest -q ml/tests                       # 사이클·게이트·누수·결정성 (ml/tests/test_mlops_cycles.py, test_mlops_smoke.py)
+python -m pytest -q ml/tests                       # 사이클·게이트·누수·결정성·주기 재학습 상태 (test_mlops_cycles.py, test_retrain_next.py 등)
 $env:WAFERS_TEST_DATABASE_URL="postgresql://<user>:<pw>@127.0.0.1:5433/<db>"
 python -m pytest -q api/tests                      # 적재기·운영 이력 합성·전환 API (실제 PostgreSQL, 임시 DB 생성 후 삭제)
 ```
