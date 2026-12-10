@@ -13,7 +13,7 @@ on:
     # 아래 when 작업이 한국 날짜가 1일인 날만 진행시킨다.
     # 시연 때는 짧은 주기로 잠깐 바꾸고 when 의 날짜 확인을 건너뛰게(DEMO_EVERY_RUN=true) 한 뒤 되돌린다.
     # [시연 중] 30분마다 실행. 원래: cron "0 15 28-31 * *", DEMO_EVERY_RUN "false"
-    - cron: "*/30 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch: {}
 
 concurrency:
