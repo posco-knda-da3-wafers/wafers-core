@@ -78,15 +78,41 @@ def test_gate_min_events_holds_only_when_enabled():
     assert promotion_gate(metrics(), metrics(events=10), integrity, 2.0)["verdict"] == "promote"
     held = promotion_gate(metrics(), metrics(events=10), integrity, 2.0, min_events=30)
     assert held["verdict"] == "hold" and held["checks"]["minimum_evaluated_events"] is False
-    assert "평가 고장 수 부족" in held["reason"]
+    assert held["reason"] == "평가 고장 수 부족(10건 < 30)"
     assert promotion_gate(metrics(), metrics(events=30), integrity, 2.0, min_events=30)["verdict"] == "promote"
 
 
 def test_gate_reason_lists_every_failed_check():
-    gate = promotion_gate(metrics(), metrics(recall=.5, fa=3.0), {"input": False}, 2.0)
+    gate = promotion_gate(metrics(), metrics(recall=.5, fa=3.0), {"input": False, "db": True}, 2.0)
     assert gate["verdict"] == "hold"
-    for text in ("오경보 예산 초과", "20대 재현율·F2 중 하나 이상 퇴행", "파이프라인 무결성 실패"):
-        assert text in gate["reason"]
+    assert gate["reason"] == ("20대 오경보 예산 초과(3.00/주 > 2), 19대 오경보 예산 초과(3.00/주 > 2), "
+                              "20대 재현율 퇴행(70.0% → 50.0%), 19대 재현율 퇴행(70.0% → 50.0%), "
+                              "파이프라인 무결성 실패(input)")
+    assert gate["checks"] == {"integrated_fa_cap": False, "twenty_tool_recall_f2": False,
+                              "nineteen_tool_recall_f2": False, "pipeline_integrity": False}
+
+
+def test_gate_reason_names_only_the_regressed_metric():
+    """재현율·F2 묶음이 아니라 실제로 떨어진 지표·집단만 값과 함께 적는다."""
+    only_f2 = metrics(f2=.55)
+    only_f2["19_tools"]["f2"] = .6                                  # 19대 F2 는 그대로
+    gate = promotion_gate(metrics(), only_f2, {"input": True}, 2.0)
+    assert gate["reason"] == "20대 F2 퇴행(0.600 → 0.550)"
+    assert gate["checks"]["twenty_tool_recall_f2"] is False and gate["checks"]["nineteen_tool_recall_f2"] is True
+    assert gate["failures"] == [{"check": "twenty_tool_recall_f2", "group": "20_tools", "metric": "f2",
+                                 "active": .6, "candidate": .55}]
+
+    only_recall = metrics(recall=.69)
+    assert promotion_gate(metrics(), only_recall, {"input": True}, 2.0)["reason"] == \
+        "20대 재현율 퇴행(70.0% → 69.0%), 19대 재현율 퇴행(70.0% → 69.0%)"
+
+
+def test_gate_fa_budget_follows_given_cap():
+    """FA 2.0 기준이면 1.8/주 후보는 통과, 1.5 기준이면 예산 초과."""
+    cand = metrics(fa=1.8)
+    assert promotion_gate(metrics(), cand, {"input": True}, 2.0)["verdict"] == "promote"
+    held = promotion_gate(metrics(), cand, {"input": True}, 1.5)
+    assert held["reason"] == "20대 오경보 예산 초과(1.80/주 > 1.5), 19대 오경보 예산 초과(1.80/주 > 1.5)"
 
 
 def test_weekly_fa_counts_closed_weeks_and_matches_integrated_total():
@@ -152,6 +178,18 @@ def test_fa_cap_follows_base_bundle_calibration_target(tmp_path):
     assert cycles.bundle_fa_cap(tmp_path) == 1.5
     (tmp_path / "final_ensemble_manifest.json").write_text(json.dumps({"thresholds": {"thr_p2": .1}}), encoding="utf-8")
     assert cycles.bundle_fa_cap(tmp_path) == cycles.FA_CAP
+
+
+def test_fa_cap_3h12h_uses_recorded_target_not_legacy_key_name(tmp_path):
+    """3h12h(FA_2.0) manifest 는 호환용 thr_p2_cal_1p5_fa_wk 키도 갖지만 예산은 기록된 목표 2.0 이다."""
+    import json
+    path = tmp_path / "final_ensemble_manifest.json"
+    thr = {"thr_p2": .128, "thr_p2_cal_1p5_fa_wk": .128}
+    path.write_text(json.dumps({"horizons_hours": [3, 12], "thresholds": {**thr, "cal_fa_wk_p2": 2.0}}), encoding="utf-8")
+    assert cycles.bundle_fa_cap(tmp_path) == 2.0
+    # 목표 기록이 없는 3h12h manifest(팀원 이전 학습본): 키 이름(1.5)을 믿지 않고 기본값 2.0
+    path.write_text(json.dumps({"horizons_hours": [3, 12], "thresholds": thr}), encoding="utf-8")
+    assert cycles.bundle_fa_cap(tmp_path) == cycles.FA_CAP == 2.0
 
 
 def test_promotion_switches_champion_and_writes_deployments(tmp_path, monkeypatch):

@@ -20,7 +20,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ml"))
 
+from mlops.logging_config import add_log_level_argument, configure_logging, get_logger  # noqa: E402
 from mlops.release import STATUSES, package_release  # noqa: E402
+
+LOGGER = get_logger("scripts.package_release")
 
 
 def _json_arg(value):
@@ -47,7 +50,10 @@ def main() -> None:
     p.add_argument("--deploy-from-first-prediction", action="store_true", help="설비별 첫 예측부터 활성 (기준 버전)")
     p.add_argument("--note", default=None)
     p.add_argument("--overwrite", action="store_true", help="같은 이름의 릴리스 폴더가 있으면 다시 만든다")
+    add_log_level_argument(p)
     a = p.parse_args()
+    configure_logging(a.log_level)
+    LOGGER.info("릴리스 패키징 시작: %s (bundle=%s, export=%s)", a.version, a.bundle, a.export)
     root = package_release(
         a.version, a.bundle, a.export, a.out, available_from_frac=a.available_from, status=a.status, cycle=a.cycle,
         parent_version=a.parent_version, eval_window=tuple(a.eval_window) if a.eval_window else None,
