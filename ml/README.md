@@ -31,7 +31,15 @@
 
 ### 경량 MLOps 실행 스크립트 (`ml/scripts/`)
 
-로컬 파일 레지스트리 기반 드리프트 감시·재학습 게이트·1클릭 롤백·API/대시보드 연동 시연용입니다. 자세한 정책·실측은 **[ml/mlops/README.md](mlops/README.md)** 를 참고하세요.
+재생 재학습 사이클 → 릴리스 → DB 적재 흐름입니다. 레지스트리는 PostgreSQL(`models`·`model_deployments`·`model_events`)이며 MLflow 는 쓰지 않습니다. 자세한 정책·실측은 **[ml/mlops/README.md](mlops/README.md)** 를 참고하세요.
+
+| 구분 | 스크립트 | 하는 일 |
+|---|---|---|
+| 사이클 | `run_cycles.py` | 기준 릴리스에서 T 마다 재학습 → 그림자 평가 → 게이트 판정 → `outputs/releases/<버전>` 생성 |
+| 릴리스 | `package_release.py` | 모델 폴더 + DB CSV 로 릴리스 폴더 직접 만들기 (기준 버전용) |
+| 적재 | `publish_release.py` | 로컬 compose 적재 또는 GitHub Release 업로드 + EC2 Load model 실행 |
+
+아래는 팀원 1사이클 데모(로컬 파일 레지스트리)이며 배포·DB 경로에서는 쓰지 않습니다.
 
 | 번호/구분 | 스크립트 | 하는 일 |
 |---|---|---|
@@ -42,7 +50,6 @@
 | 복구 | `rollback.py` | 직전 활성 버전 1명령 롤백 및 SHA-256 무결성 확인 |
 | 검증 | `verify_run.py` | 학습·보정 없이 저장된 실증 산출물·해시체인 독립 재검증 |
 | 브리지 | `run_mlops_bridge.py` | 파일 레지스트리 기반 API 3종 ↔ 대시보드 로컬 연동 기동 및 HTTP 스모크 테스트 |
-| MLflow | `sync_mlflow.py` | *(선택)* 실증 결과를 읽기 전용으로 로컬 MLflow UI(`outputs/mlflow/`)에 미러링 |
 
 ```powershell
 # 01~04 전체 순서 실행 (이미 wafers_model_v1.zip을 outputs/models/에 풀었으면 01은 생략 가능)

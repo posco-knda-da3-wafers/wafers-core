@@ -8,7 +8,7 @@ from app.schemas import AlarmDetail
 router = APIRouter(prefix="/api/alarms", tags=["alarms"])
 
 ALARM_SQL = text("""
-SELECT id AS alarm_id, tool_id, alarm_tier, alarm_prob, threshold_used, fired_ts,
+SELECT id AS alarm_id, tool_id, model_version, alarm_tier, alarm_prob, threshold_used, fired_ts,
        history_abs_share_pct, sensor_abs_share_pct, alarm_domain, is_escalation,
        parent_id AS parent_alarm_id, active_until_ts AS active_until,
        shap_model_track, base_logit

@@ -2,7 +2,10 @@
 # 동작: SSH 접속 → 실행한 커밋으로 코드 갱신 → compose up -d --build → /health/db 확인 → 실패 시 이전 커밋으로 롤백
 #       롤백 후에도 /health/db 를 다시 확인하고, reset_db 배포가 실패하면 배포 전 백업을 자동 복구한다
 # 필요한 Secrets: EC2_HOST, EC2_USER, EC2_SSH_KEY, APP_DIR
-# ※ .env 와 outputs/(시드 CSV, manifest)는 git 에 없으므로 EC2 에 미리 둬야 함 (git reset 으로 지워지지 않음)
+# ※ .env 와 outputs/releases/(모델 버전 릴리스, load-model.yml 이 채움)는 git 에 없으므로 EC2 에 있어야 함 (git reset 으로 지워지지 않음)
+#   init SQL 은 빈 테이블만 만들고, DB 가 비어 있으면 배포 직후 outputs/releases 의 모든 릴리스를 부모 먼저 순서로 다시 적재한다.
+#   수동 전환 이력(model_deployments source=manual)은 재초기화하면 사라지므로 필요하면 백업에서 복구한다.
+#   [과도기] 이전 코드로 롤백하면 init SQL 이 outputs/db_export·outputs/models 시드를 읽으므로, 5단계 안정화 전까지 EC2 에서 지우지 않는다.
 name: Deploy
 # Actions 목록에서 머지 배포/수동 실행과 배포 커밋이 바로 보이도록 표시
 run-name: "Deploy ${{ github.ref_name }} (${{ github.event_name == 'workflow_dispatch' && '수동 실행' || '머지' }}) @ ${{ github.sha }}"
@@ -20,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       reset_db:
-        description: "DB 볼륨 삭제 후 SQL/CSV 로 재적재 (실행 전 자동 백업)"
+        description: "DB 볼륨 삭제 후 init SQL + outputs/releases 의 모든 버전 재적재 (실행 전 자동 백업)"
         type: boolean
         default: false
       confirm:
@@ -76,6 +79,9 @@ jobs:
             git reset --hard "$DEPLOY_SHA"
             echo "배포: $PREV → $DEPLOY_SHA"
 
+            # 모델 릴리스 폴더(api 컨테이너에 마운트). 없으면 docker 가 root 소유로 만들어 load-model.yml 이 쓰지 못하므로 먼저 만든다
+            mkdir -p outputs/releases
+
             PORT=$(grep -E '^API_PORT=' .env | cut -d= -f2 | tr -d '\r')
             PORT=${PORT:-8000}
 
@@ -98,6 +104,13 @@ jobs:
               return 1
             }
 
+            # DB 가 비어 있으면(첫 배포·재초기화) outputs/releases 의 모든 릴리스를 부모 먼저 순서로 적재. 이미 있으면 아무것도 안 함.
+            # 적재기가 없는 이전 코드로 롤백한 경우에는 건너뛴다(그 코드는 init SQL 시드를 씀). 실패하면 배포 실패로 처리 → 롤백
+            load_releases() {
+              grep -q -- '--if-empty' api/app/jobs/load_release.py 2>/dev/null || return 0
+              $COMPOSE exec -T api python -m app.jobs.load_release --all /app/releases --if-empty --wait-db 180 --actor deploy </dev/null
+            }
+
             # (선택) DB 재초기화: 백업 → 볼륨 삭제. initdb SQL 은 빈 볼륨에서만 실행되므로 필요
             # --clean --if-exists: 복구 시 init SQL 이 만든 테이블을 지우고 다시 만들어 백업 시점 그대로 되돌린다
             ATTEMPTS=20
@@ -114,13 +127,13 @@ jobs:
                 echo "백업 생략 (DB 컨테이너가 실행 중이 아님)"
               fi
               $COMPOSE down -v
-              ATTEMPTS=60  # 초기 적재(CSV COPY)에 시간이 걸리므로 대기를 늘림
+              ATTEMPTS=60  # init SQL 실행에 시간이 걸릴 수 있어 대기를 늘림
             fi
 
             # 빌드/기동 실패와 헬스체크 실패 모두 롤백으로 처리하기 위해 여기부터 set -e 해제
             set +e
             OK=""
-            if $COMPOSE up -d --build && wait_healthy "$ATTEMPTS"; then
+            if $COMPOSE up -d --build && wait_healthy "$ATTEMPTS" && load_releases; then
               OK=1
             fi
 
@@ -147,7 +160,7 @@ jobs:
               fi
 
               # 롤백한 서비스도 실제로 정상인지 다시 확인
-              if $COMPOSE up -d --build && wait_healthy 60; then
+              if $COMPOSE up -d --build && wait_healthy 60 && load_releases; then
                 echo "::error::롤백 완료: $PREV 로 복귀, 헬스체크 통과 (DB 백업 복구: $RESTORED)"
                 exit 1
               fi

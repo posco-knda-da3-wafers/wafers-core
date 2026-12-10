@@ -1,0 +1,12 @@
+# 재학습(run_cycles·retrain_next) 실행 환경. 기준 모델 d0_unweighted_v1.0 을 학습한 conda env "wafers"(Python 3.12) 버전으로 고정.
+# GitHub Actions retrain 워크플로와 로컬 측정이 같은 파일을 쓴다.
+lightgbm==4.7.0
+xgboost==3.4.1
+catboost==1.2.10
+numpy==2.5.5
+pandas==3.1.1
+pyarrow==23.0.1
+scikit-learn==1.9.1
+scipy==1.18.1
+joblib==1.6.0
+pytest==9.2.0

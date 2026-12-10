@@ -41,6 +41,7 @@ class ToolState(BaseModel):
 
     tool_id: str
     as_of: datetime  # 기준 시각 (합성 UTC, 모든 설비 동일)
+    model_version: str | None = None  # as_of 에 이 설비에서 활성인 모델 버전 (model_deployments)
     checkpoint_ts: datetime | None  # as_of 이하 최신 예측 시각. 예측이 없으면 null
     status: Literal["normal", "watch", "priority", "hold"]
     fault: Literal["cooling_loss", "pressure_high"] | None  # priority/watch 일 때만
@@ -70,6 +71,7 @@ class PredictionPoint(BaseModel):
     fresh: bool  # is_fresh
     r2: bool  # r2_triggered
     r4: bool  # r4_triggered
+    model_version: str | None = None  # 이 점을 낸 모델 버전 (그 시각에 활성이던 버전)
 
 
 class AlarmMarker(BaseModel):
@@ -78,8 +80,22 @@ class AlarmMarker(BaseModel):
     alarm_id: int
     alarm_tier: str
     fired_ts: datetime
-    active_until: datetime
+    active_until: datetime  # 버전 교대 시각에서 잘린 유지 종료
     alarm_prob: float | None
+    model_version: str | None = None
+
+
+class ThresholdSegment(BaseModel):
+    """그래프 구간과 겹치는 모델 교대 구간 1개 (이 구간의 기준선 값)"""
+
+    model_version: str
+    source: str  # pipeline(판정 결과) / manual(대시보드 전환)
+    from_sec: int
+    to_sec: int | None  # null = 지금까지 활성
+    from_ts: datetime
+    to_ts: datetime | None
+    thr_p1: float
+    thr_p2: float
 
 
 class ToolPredictions(BaseModel):
@@ -89,8 +105,10 @@ class ToolPredictions(BaseModel):
     as_of: datetime  # 그래프 오른쪽 끝 기준 시각
     hours: int
     step_minutes: int
-    thr_p1: float  # models.thr_p1 (P1 6h 기준 점선)
-    thr_p2: float  # models.thr_p2 (P2 24h 기준 점선)
+    model_version: str  # as_of 에 활성인 버전 (thr_p1·thr_p2 의 출처)
+    thr_p1: float  # as_of 시점 활성 버전의 P1 기준 확률 (점선)
+    thr_p2: float  # as_of 시점 활성 버전의 P2 기준 확률 (점선)
+    threshold_segments: list[ThresholdSegment] = Field(default_factory=list)  # 구간별 기준선 (교대 시각에서 바뀜)
     points: list[PredictionPoint]  # 시간순
     alarms: list[AlarmMarker]  # 발령 시각순
 
@@ -100,6 +118,7 @@ class AlarmInfo(BaseModel):
 
     alarm_id: int
     tool_id: str
+    model_version: str | None = None  # 이 경보를 낸 모델 버전
     alarm_tier: str  # P1_new / P2_new / P1_escalation / PRESSURE_HIGH_R2 / PRESSURE_HIGH_R4
     alarm_prob: float | None  # 발령 당시 확률
     threshold_used: float | None  # 당시 적용 기준 확률

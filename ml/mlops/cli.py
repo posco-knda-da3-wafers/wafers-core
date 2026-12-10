@@ -22,6 +22,8 @@ def main(command):
     elif command == "monitor":
         store = FileStorageAdapter(args.state_dir)
         folds = read_cached_folds(args.state_dir, "active_ops", args.data_dir, .70, .80, purge=0)
-        report = monitor_drift(folds[0], store.read_json("drift_reference.json"), store.read_json("operations_metrics.json")["20_tools"], store.read_json("full_operations_input_audit.json")["valid_record_ratio"], args.fa_cap)
+        weekly = store.read_json("weekly_fa_history.json") if store.path("weekly_fa_history.json").exists() else None
+        report = monitor_drift(folds[0], store.read_json("drift_reference.json"), store.read_json("operations_metrics.json")["20_tools"], store.read_json("full_operations_input_audit.json")["valid_record_ratio"], args.fa_cap,
+                               weekly_fa_history=weekly)
         store.write_json("drift_report.json", clean_json(report))
         print(json.dumps(clean_json(report)))

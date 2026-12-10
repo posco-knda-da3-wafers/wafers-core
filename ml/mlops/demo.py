@@ -18,7 +18,7 @@ from .validate_input import validate_input
 from .monitor import make_reference, monitor_drift
 from .recalibrate import recalibrate_thresholds
 from .gate import promotion_gate
-from .evaluation import evaluate, state_machine_equivalence
+from .evaluation import evaluate, state_machine_equivalence, weekly_integrated_fa
 from .pipeline import (bundle_config, set_thresholds, prepare_operations, read_cached_folds, train_expanded,
                        prepare_future, predict, bounds, alignment_check, extend_operations_tail)
 from .runtime.config import CORE_FEATURES, CORE_SENSOR_FEATURES
@@ -125,7 +125,11 @@ def operations(args):
     full_q = quality(full_operations[0], store.path("full_operations_input_audit.json"))
     if full_q["decision"] != "pass":
         raise ValueError("Operating tail input failed quality gate")
-    drift = monitor_drift(full_operations[0], ref, metrics["20_tools"], full_q["valid_record_ratio"], args.fa_cap)
+    # 닫힌 주별 FA 이력을 넘겨야 '3주 연속 예산 초과' 규칙이 실제로 동작한다.
+    weekly = weekly_integrated_fa(folds[0], state, {t: lo + .70 * (hi - lo) for t, (lo, hi) in bounds(args.data_dir).items()})
+    store.write_json("weekly_fa_history.json", clean_json(weekly))
+    drift = monitor_drift(full_operations[0], ref, metrics["20_tools"], full_q["valid_record_ratio"], args.fa_cap,
+                          weekly_fa_history=weekly)
     drift["operations_checkpoints_including_unmatured"] = len(full_operations[0])
     drift["matured_label_checkpoints"] = len(folds[0])
     store.write_json("drift_report.json", clean_json(drift))
