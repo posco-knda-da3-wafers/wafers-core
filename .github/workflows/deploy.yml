@@ -43,6 +43,9 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # EC2 접속 Secrets 는 production Environment 에만 있다 (보호 브랜치 main·develop 실행에서만 읽힘).
+    # 다른 브랜치에 push 한 워크플로는 이 Environment 를 쓸 수 없어 키를 꺼낼 수 없다.
+    environment: production
     steps:
       - name: 재초기화 입력 확인
         env:
