@@ -3,7 +3,7 @@
 # 실행마다 사이클 하나(데이터 시간 10% ≈ 평균 6주)만 진행하고, 진행 상태는 Release mlops-state 에 보관한다.
 # 모든 사이클이 끝나면 데이터를 받지 않고 "할 일 없음"으로 끝난다 (처음부터: mlops-state 릴리스 삭제).
 # 준비: Release mlops-data-v1(원천 데이터, retrain_next.py upload-data) + model-<기준 버전>(publish_release.py) 이 있어야 함.
-# ※ schedule·workflow_dispatch 는 이 파일이 기본 브랜치(main)에 있어야 동작한다. 시각은 UTC.
+# ※ schedule·workflow_dispatch 는 이 파일이 기본 브랜치(develop)에 있어야 동작한다. 시각은 UTC.
 name: Retrain (scheduled)
 run-name: "Retrain next cycle (${{ github.event_name }})"
 
@@ -11,8 +11,9 @@ on:
   schedule:
     # 매월 1일 00:00 KST = 전달 말일 15:00 UTC. cron 은 말일 지정이 안 돼 28~31일 15:00 UTC 에 깨어나고,
     # 아래 when 작업이 한국 날짜가 1일인 날만 진행시킨다.
-    # 시연 때는 "0 * * * *"(매시 정각)로 잠깐 바꾸고 when 의 날짜 확인을 건너뛰게(DEMO_EVERY_RUN=true) 한 뒤 되돌린다.
-    - cron: "0 15 28-31 * *"
+    # 시연 때는 짧은 주기로 잠깐 바꾸고 when 의 날짜 확인을 건너뛰게(DEMO_EVERY_RUN=true) 한 뒤 되돌린다.
+    # [시연 중] 30분마다 실행. 원래: cron "0 15 28-31 * *", DEMO_EVERY_RUN "false"
+    - cron: "*/30 * * * *"
   workflow_dispatch: {}
 
 concurrency:
@@ -23,7 +24,7 @@ permissions:
   contents: read
 
 env:
-  DEMO_EVERY_RUN: "false"    # 시연용: true 면 schedule 실행도 날짜 확인 없이 진행
+  DEMO_EVERY_RUN: "true"     # [시연 중] 원래 "false". 시연용: true 면 schedule 실행도 날짜 확인 없이 진행
 
 jobs:
   when:
