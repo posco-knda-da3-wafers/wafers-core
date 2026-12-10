@@ -70,6 +70,16 @@ python ml/scripts/publish_release.py --version <버전>             # 실제 적
 1. 로컬에서 기준 버전 릴리스를 만들고 업로드만 해 둡니다: `python ml/scripts/publish_release.py --version <기준 버전> --no-load`
 2. 이 변경을 main 에 머지하고 **Deploy 를 `reset_db` 로 수동 실행**합니다 (스키마가 바뀌어 필수). EC2 에 릴리스가 아직 없으므로 DB 는 빈 상태로 뜹니다.
 3. **Load model** 을 `version=<기준 버전>`, `dry_run=true` 로 실행해 확인한 뒤 `dry_run=false` 로 다시 실행합니다. 2~3 사이에는 대시보드가 비어 있습니다.
+4. 재학습 버전(`run_cycles.py` 결과)은 **부모부터** 차례로 적재합니다 (예: v1.0 → v1.1 → v1.2). 부모가 DB 에 없으면 적재기가 거부합니다.
+5. t3.micro(1GB) 확인: 첫 적재 중·후 `free -h`, `docker stats --no-stream`, `docker inspect wafers-api wafers-db --format '{{.Name}} OOMKilled={{.State.OOMKilled}}'`. 적재가 죽거나 OOMKilled 면 swap(1~2GB)을 추가하고 다시 적재합니다 (적재는 한 트랜잭션이라 반쯤 들어가지 않음).
+
+## 모델 버전 전환 (대시보드)
+대시보드 모델 정보 창에서 `POST /api/v1/models/{버전}/activate` 로 전환·롤백합니다 (규칙: [MLOPS_RELEASE.md](MLOPS_RELEASE.md#버전-전환-post-apiv1modelsversionactivate)).
+- core `.env`: `MLOPS_CONTROL_ENABLED=true`, `MLOPS_CONTROL_TOKEN=<임의의 긴 값>` → `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d api` 로 반영.
+- 대시보드 `.env`(wafers-dashboard 레포 APP_DIR): `MLOPS_CONTROL_TOKEN=<core 와 같은 값>` → `docker compose up -d --force-recreate web`. Nginx 가 전환 요청에만 이 토큰을 붙이며 브라우저에는 노출되지 않습니다.
+- 두 값이 다르면 전환이 403 `invalid_control_token`, core 가 꺼져 있으면 403 `mlops_control_disabled`.
+- 확인(모델은 안 바뀜): `curl -s -X POST http://127.0.0.1/api/v1/models/no_such_version/activate -H 'Content-Type: application/json' -d '{}'` → `model_version_not_registered` 면 정상.
+- 대시보드 Nginx 는 팀 내부 접근 전제로 `/api/` 에 POST·PUT·DELETE 를 허용합니다. **보안 그룹에서 대시보드 포트를 팀 IP 로 제한**하고, 외부 공개 전에는 대시보드 `deploy/nginx.conf.template` 를 GET 전용으로 되돌립니다.
 
 ## 백업 복구
 롤백은 코드만 되돌립니다. 재초기화로 지운 데이터는 백업 파일로 직접 복구합니다.
