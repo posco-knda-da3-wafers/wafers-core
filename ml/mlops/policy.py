@@ -33,7 +33,7 @@ def benchmark_for_report(report, horizons_hours=None):
 
 
 def benchmark_label(benchmark):
-    """보고서와 MLflow가 같은 분모·구간·기준 수치를 표시하게 한다."""
+    """보고서·대시보드가 같은 분모·구간·기준 수치를 표시하게 한다."""
     p1, p2 = benchmark["horizons_hours"]
     return (f"고정 오프라인 기준(70~100%, {p1}h·{p2}h): 재현율 {benchmark['recall']:.1%} · "
             f"F2 {benchmark['f2']:.3f} · 오경보 {benchmark['fa_per_week']:.2f}/주 · "

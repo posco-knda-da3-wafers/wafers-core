@@ -167,9 +167,6 @@ def export_test_for_db(
     save_fold_cache: bool = True,
 ) -> dict[str, int]:
     """70~100% 테스트 구간을 추론하고 DB 적재용 CSV 4종을 out_dir에 출력한다."""
-    t0 = time.time()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     ens = D0EnsembleModel.load(models_dir)
     bounds = load_tool_time_bounds(manifest_path)
     fold_frames = load_or_build_fold_frames(
@@ -192,6 +189,23 @@ def export_test_for_db(
         )
         for _, rf, _ in LF_FOLDS
     ]
+    return export_frames_for_db(ens, te_dfs, out_dir, model_version)
+
+
+def export_frames_for_db(
+    ens: D0EnsembleModel,
+    te_dfs: list[pd.DataFrame],
+    out_dir: Path,
+    model_version: str,
+) -> dict[str, int]:
+    """이미 만든 폴드별 피처 프레임 3개(같은 행 순서)로 DB 적재용 CSV 4종을 만든다.
+
+    재학습 사이클(ml/mlops/cycles.py)은 후보 모델의 전처리기로 계산한 프레임을 넘긴다.
+    폴드 캐시(ref_*.parquet)는 기준 모델 전처리기로 만든 것이라 후보에 쓰면 안 되기 때문이다.
+    """
+    t0 = time.time()
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     base_df = te_dfs[-1]
     preds = ens.predict_proba(te_dfs)
 

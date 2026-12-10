@@ -44,20 +44,51 @@ jobs:
           cache-dependency-path: api/requirements.txt
 
       - name: 테스트 의존성 설치
-        run: pip install -r api/requirements.txt pytest
+        run: pip install -r api/requirements.txt pytest httpx
 
       - name: pytest
         run: python -m pytest api/tests -q
 
-      # outputs/ 는 git 에 없어 init SQL 이 읽을 CSV/manifest 를 더미로 만든다
-      - name: DB 시드 더미 생성
+      # outputs/ 는 git 에 없어 적재할 모델 버전 릴리스를 더미로 만든다 (init SQL 은 빈 테이블만 만듦)
+      - name: 더미 모델 릴리스 생성
         run: python db/ci/make_seed.py
 
-      - name: DB 기동 (init SQL 001~008 실행 + healthcheck 대기)
+      - name: 릴리스 파일 검증 (DB 없이, 순서 계산)
+        run: |
+          cd api
+          python -m app.jobs.load_release --all ../outputs/releases --dry-run
+
+      - name: DB 기동 (init SQL 001~010 실행 + healthcheck 대기)
         run: docker compose up -d --build --wait db
 
       - name: API 기동
         run: docker compose up -d --build api
+
+      # 배포(deploy.yml)와 같은 명령: DB 가 비어 있으면 모든 릴리스 적재. 다시 실행하면 건너뜀, 단건 재적재는 행 수 불변
+      - name: 릴리스 적재 + 멱등성 확인
+        run: |
+          LOAD="docker compose exec -T api python -m app.jobs.load_release"
+          $LOAD --all /app/releases --if-empty --wait-db 120 --actor ci | tee first.json
+          $LOAD --all /app/releases --if-empty --actor ci | grep -q '"skipped"'
+          $LOAD /app/releases/ci_dummy_v1.0 --actor ci > second.json
+          python - <<'PY'
+          import json
+          first = json.load(open("first.json"))["loaded"][0]["counts"]
+          second = json.load(open("second.json"))["counts"]
+          assert first == second, (first, second)
+          assert first["predictions"] == 40 and first["alarms"] == 431 and first["alarm_causes"] == 862, first
+          print("멱등 적재 OK:", first)
+          PY
+          docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "
+            SELECT 'deployments', count(*) FROM model_deployments WHERE model_version = 'ci_dummy_v1.0'
+            UNION ALL SELECT 'escalation_parent_ok', count(*) FROM alarms c JOIN alarms p ON p.id = c.parent_id
+                      WHERE c.is_escalation AND p.model_version = c.model_version;"
+
+      # 버전 3개 운영 이력 합성·전환 API (같은 DB 서버에 임시 DB 를 만들어 쓰고 지움)
+      - name: DB 통합 테스트 (버전 합성·전환·롤백)
+        env:
+          WAFERS_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+        run: python -m pytest api/tests/test_model_switch_db.py -q
 
       - name: API 스모크 (summary, tools 200)
         run: |
@@ -69,9 +100,9 @@ jobs:
       - name: 고압 규칙 경보 회귀 확인
         run: |
           docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "
-            INSERT INTO alarms (tool_id, fired_sec, active_until_sec, alarm_domain, alarm_tier)
-            SELECT '01M01', max(checkpoint_sec) - 60, max(checkpoint_sec) + 43200, 'pressure_high_rule', 'PRESSURE_HIGH_R2'
-            FROM predictions;"
+            INSERT INTO alarms (model_version, tool_id, fired_sec, active_until_sec, alarm_domain, alarm_tier)
+            SELECT model_version, '01M01', max(checkpoint_sec) - 60, max(checkpoint_sec) + 43200, 'pressure_high_rule', 'PRESSURE_HIGH_R2'
+            FROM predictions GROUP BY model_version;"
           curl -fsS http://127.0.0.1:8000/api/tools | python -c "
           import json, sys
           tool = next(t for t in json.load(sys.stdin)['tools'] if t['tool_id'] == '01M01')
