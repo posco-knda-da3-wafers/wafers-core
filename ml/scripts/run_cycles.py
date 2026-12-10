@@ -4,13 +4,13 @@
 결과 릴리스는 publish_release.py 로 DB 에 올린다(부모 버전이 먼저 적재돼 있어야 함).
 
 [실행 예] (저장소 루트 wafers-core/ 에서, lightgbm·xgboost·catboost 가 있는 환경)
-  python ml/scripts/run_cycles.py --base-release outputs/releases/d0_unweighted_v1.0
+  python ml/scripts/run_cycles.py --base-release outputs/releases/cooling_3h12h_v1.0
   # 1사이클로 되돌릴 때 (70~80% 운영 → .80 재학습 → 80~100% 평가)
-  python ml/scripts/run_cycles.py --base-release outputs/releases/d0_unweighted_v1.0 --boundaries 0.70,0.80,1.0
+  python ml/scripts/run_cycles.py --base-release outputs/releases/cooling_3h12h_v1.0 --boundaries 0.70,0.80,1.0
 
   # 만든 릴리스 적재 (로컬 compose)
-  python ml/scripts/publish_release.py --version d0_unweighted_v1.1 --target local
-  python ml/scripts/publish_release.py --version d0_unweighted_v1.2 --target local
+  python ml/scripts/publish_release.py --version cooling_3h12h_v1.1 --target local
+  python ml/scripts/publish_release.py --version cooling_3h12h_v1.2 --target local
 
 같은 --work-dir 로 다시 실행하면 끝난 사이클(cycle<k>/done.json)은 건너뛰고 이어서 한다.
 --max-cycles 1 이면 다음 사이클 하나만 돌린다 (주기 자동 재학습: retrain_next.py · .github/workflows/retrain.yml).
@@ -35,7 +35,7 @@ def main() -> int:
     p.add_argument("--boundaries", default=",".join(f"{b:.2f}" for b in CYCLE_BOUNDARIES),
                    help="사이클 경계 (기본 0.70,0.80,0.90,1.00 / 1사이클: 0.70,0.80,1.0)")
     p.add_argument("--fa-cap", type=float, default=None,
-                   help="주간 오경보 예산 (기본: 기준 번들의 보정 목표, 예 thr_p2_cal_1p5_fa_wk → 1.5)")
+                   help="주간 오경보 예산 (기본: 기준 번들의 보정 목표, 3h12h manifest cal_fa_wk_p2 → 2.0)")
     p.add_argument("--min-events", type=int, default=MIN_EVAL_EVENTS, help="평가 고장이 이보다 적으면 hold")
     p.add_argument("--no-package", action="store_true", help="릴리스 폴더는 만들지 않고 판정까지만")
     p.add_argument("--overwrite", action="store_true", help="같은 이름의 릴리스 폴더가 있으면 다시 만듦")

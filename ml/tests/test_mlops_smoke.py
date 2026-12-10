@@ -178,7 +178,7 @@ def test_each_promotion_check_fails_closed(failure):
     if failure == "19": candidate["19_tools"]["f2"] = .62
     if failure == "integrity": integrity["determinism"] = False
     if failure == "undefined": candidate["19_tools"]["f2"] = float("nan")
-    assert promotion_gate(active, candidate, integrity)["verdict"] == "hold"
+    assert promotion_gate(active, candidate, integrity, fa_cap=1.5)["verdict"] == "hold"
 
 
 def test_quality_structural_nan_infinity_and_order(tmp_path):

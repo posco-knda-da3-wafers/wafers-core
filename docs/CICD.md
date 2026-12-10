@@ -83,12 +83,13 @@ python ml/scripts/publish_release.py --version <버전>             # 실제 적
 
 ### 준비와 첫 시연 순서
 1. 로컬(gh 로그인): `python ml/scripts/retrain_next.py upload-data` → Release `mlops-data-v1` 에 원천 데이터 업로드(1회).
-2. 기준 버전 업로드: `python ml/scripts/publish_release.py --version d0_unweighted_v1.0 --no-load`.
+2. 기준 버전 업로드: `python ml/scripts/publish_release.py --version cooling_3h12h_v1.0 --no-load` (3시간·12시간 모델, 승격 예산 2.0/주. 자동 재학습 기준 = `retrain_next.py` 의 `BASE_VERSION`).
 3. main 머지 → Deploy(`reset_db`) → Load model 로 **v1.0 만** 적재. v1.1·v1.2 는 손으로 올리지 않습니다(자동 재학습이 만듭니다. 같은 이름의 다른 파일이 이미 있으면 업로드가 거부됨).
 4. Actions → Retrain (scheduled) → Run workflow: v1.1 생성·판정 → 업로드 → EC2 적재. 실행 요약(Summary)에 판정 결과가 남습니다.
 5. 스케줄 실행 확인(선택): `retrain.yml` 의 cron 을 `"0 * * * *"`, `DEMO_EVERY_RUN: "true"` 로 바꿔 main 에 반영 → 다음 정각에 v1.2 가 사람 없이 생성·적재 → 확인 후 원래 값으로 되돌립니다.
 6. 대시보드 모델 정보 창에서 v1.1·v1.2(판정·사유) 확인 → 강제 전환 시연.
-- 처음부터 다시: Release `mlops-state`, `model-d0_unweighted_v1.1`, `model-d0_unweighted_v1.2` 를 지우고, EC2 의 `outputs/releases/d0_unweighted_v1.1`·`v1.2` 폴더도 지운 뒤(재초기화가 폴더의 모든 릴리스를 다시 적재함) Deploy(`reset_db`) → 4부터.
+- 처음부터 다시: Release `mlops-state`, `model-cooling_3h12h_v1.1`, `model-cooling_3h12h_v1.2` 를 지우고, EC2 의 `outputs/releases/cooling_3h12h_v1.1`·`v1.2` 폴더도 지운 뒤(재초기화가 폴더의 모든 릴리스를 다시 적재함) Deploy(`reset_db`) → 4부터.
+- 기준 모델을 바꿀 때(예: 6h24h `d0_unweighted` → 3h12h `cooling_3h12h`): `mlops-state` 삭제(계획이 달라 그대로면 재학습이 거부됨), EC2 `outputs/releases/` 의 이전 기준 계열 폴더를 백업 위치로 옮김(재초기화 때 두 기준이 함께 활성되지 않게) → 2부터.
 
 ## 모델 버전 전환 (대시보드)
 대시보드 모델 정보 창에서 `POST /api/v1/models/{버전}/activate` 로 전환·롤백합니다 (규칙: [MLOPS_RELEASE.md](MLOPS_RELEASE.md#버전-전환-post-apiv1modelsversionactivate)).

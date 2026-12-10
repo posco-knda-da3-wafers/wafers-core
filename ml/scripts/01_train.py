@@ -35,6 +35,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import time
 from pathlib import Path
 
@@ -248,7 +249,12 @@ def main() -> None:
 
     ens, splits = train_d0_ensemble(fold_frames, bounds, cal_fa_p1=args.cal_fa_p1, cal_fa_p2=args.cal_fa_p2)
     mpath = ens.save(args.out_dir)
-    print(f"[저장 완료] {mpath} (총 {time.time() - t0:.1f}초)")
+    # 임계값을 맞춘 주간 오경보 목표를 명시한다. 재학습 사이클(ml/mlops/cycles.bundle_fa_cap)이 이 값을
+    # 승격 게이트·후보 보정의 예산으로 쓴다 (호환용 키 thr_p2_cal_1p5_fa_wk 는 이름과 달리 목표를 담지 않음).
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    manifest["thresholds"].update({"cal_fa_wk_p1": float(args.cal_fa_p1), "cal_fa_wk_p2": float(args.cal_fa_p2)})
+    mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"[저장 완료] {mpath} (총 {time.time() - t0:.1f}초, 보정 목표 P1 {args.cal_fa_p1}/주 · P2 {args.cal_fa_p2}/주)")
 
     if args.evaluate:
         te_dfs = splits["te_dfs"]

@@ -33,7 +33,7 @@ sys.path.insert(0, str(REPO / "ml"))
 from mlops.cycles import CYCLE_BOUNDARIES, run_cycles  # noqa: E402
 from mlops.publish import PublishError, upload_release  # noqa: E402
 
-BASE_VERSION = "d0_unweighted_v1.0"
+BASE_VERSION = "cooling_3h12h_v1.0"   # 3시간·12시간 모델(운영점 FA 2.0/주) → 승격 예산 2.0/주
 DATA_TAG = "mlops-data-v1"
 STATE_TAG = "mlops-state"
 STATE_ASSET = "state.tar.gz"
