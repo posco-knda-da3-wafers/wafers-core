@@ -215,3 +215,16 @@ def test_promotion_switches_champion_and_writes_deployments(tmp_path, monkeypatc
     calls["train"].clear()
     again = cycles.run_cycles(tmp_path / "base", tmp_path, work, tmp_path / "rel", fa_cap=1.5)
     assert calls["train"] == [] and again["timeline"] == summary["timeline"]
+
+    # 주기 재학습: max_cycles=1 이면 실행마다 다음 사이클 하나 → 결과는 한 번에 돌린 것과 같다.
+    calls["train"].clear()
+    step = tmp_path / "step"
+    first = cycles.run_cycles(tmp_path / "base", tmp_path, step, tmp_path / "rel2", fa_cap=1.5, max_cycles=1)
+    assert (first["executed"], first["remaining"]) == (["m_v1.1"], ["m_v1.2"])
+    assert calls["train"] == [("m_v1.0", .80, 1.5)]
+    second = cycles.run_cycles(tmp_path / "base", tmp_path, step, tmp_path / "rel2", fa_cap=1.5, max_cycles=1)
+    assert (second["executed"], second["remaining"]) == (["m_v1.2"], [])
+    assert calls["train"][-1] == ("m_v1.1", .90, 1.5)                             # 이전 실행의 승격을 복원해 템플릿으로 씀
+    assert second["timeline"] == summary["timeline"]
+    third = cycles.run_cycles(tmp_path / "base", tmp_path, step, tmp_path / "rel2", fa_cap=1.5, max_cycles=1)
+    assert (third["executed"], third["remaining"]) == ([], []) and len(calls["train"]) == 2

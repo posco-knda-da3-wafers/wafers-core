@@ -13,6 +13,7 @@
   python ml/scripts/publish_release.py --version d0_unweighted_v1.2 --target local
 
 같은 --work-dir 로 다시 실행하면 끝난 사이클(cycle<k>/done.json)은 건너뛰고 이어서 한다.
+--max-cycles 1 이면 다음 사이클 하나만 돌린다 (주기 자동 재학습: retrain_next.py · .github/workflows/retrain.yml).
 """
 import argparse
 import json
@@ -38,6 +39,8 @@ def main() -> int:
     p.add_argument("--min-events", type=int, default=MIN_EVAL_EVENTS, help="평가 고장이 이보다 적으면 hold")
     p.add_argument("--no-package", action="store_true", help="릴리스 폴더는 만들지 않고 판정까지만")
     p.add_argument("--overwrite", action="store_true", help="같은 이름의 릴리스 폴더가 있으면 다시 만듦")
+    p.add_argument("--max-cycles", type=int, default=None,
+                   help="이번에 새로 돌릴 사이클 수 (주기 재학습은 1: 실행마다 다음 사이클 하나, 결과는 작업 폴더 summary.json)")
     a = p.parse_args()
 
     boundaries = tuple(float(x) for x in a.boundaries.split(","))
@@ -45,7 +48,8 @@ def main() -> int:
     work = a.work_dir or (REPO / "outputs/mlops_runs" /
                           f"{a.base_release.resolve().name}_{'-'.join(f'{b:g}' for b in boundaries)}_fa{fa_cap:g}")
     summary = run_cycles(a.base_release, a.data_dir, work, a.releases_root, boundaries=boundaries, fa_cap=fa_cap,
-                         min_events=a.min_events, overwrite=a.overwrite, package=not a.no_package)
+                         min_events=a.min_events, overwrite=a.overwrite, package=not a.no_package,
+                         max_cycles=a.max_cycles)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     print(f"\n작업 폴더: {work}")
     return 0

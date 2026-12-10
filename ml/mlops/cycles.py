@@ -382,7 +382,8 @@ def base_version(base_release: Path) -> Version:
 
 
 def run_cycles(base_release, data_dir, work_dir, releases_root, *, boundaries=CYCLE_BOUNDARIES, fa_cap=None,
-               min_events=MIN_EVAL_EVENTS, overwrite=False, package=True) -> dict:
+               min_events=MIN_EVAL_EVENTS, overwrite=False, package=True, max_cycles=None) -> dict:
+    """max_cycles: 이번 실행에서 새로 돌릴 사이클 수 상한(None=전부). 주기 재학습은 1 → 실행마다 다음 사이클 하나."""
     base_release, data_dir, work_dir, releases_root = map(lambda p: Path(p).resolve(),
                                                           (base_release, data_dir, work_dir, releases_root))
     cycles = plan_cycles(boundaries)
@@ -408,6 +409,7 @@ def run_cycles(base_release, data_dir, work_dir, releases_root, *, boundaries=CY
     timeline = [(boundaries[0], base)]           # (활성 시작 비율, 버전)
     versions = {base.name: base}
     results = []
+    executed, remaining = [], []
 
     def active_at(frac):
         return [v for f, v in timeline if f <= frac][-1]
@@ -427,6 +429,10 @@ def run_cycles(base_release, data_dir, work_dir, releases_root, *, boundaries=CY
             results.append(prev)
             print(f"[사이클 {k}] 완료된 결과 재사용: {name} → {prev['status']}", flush=True)
             continue
+        if max_cycles is not None and len(executed) >= max_cycles:
+            remaining.append(name)               # 다음 실행에서 이어 함 (끝난 사이클 결과로 타임라인 복원)
+            continue
+        executed.append(name)
         print(f"[사이클 {k}] T={T:.2f} 재학습 → [{s0:.2f},{s1:.2f}) 그림자 → {s1:.2f} 판정", flush=True)
 
         # 1) 운영 감시: [b(k-1), T) 동안 운영된 버전 (재학습 사유 기록)
@@ -496,6 +502,7 @@ def run_cycles(base_release, data_dir, work_dir, releases_root, *, boundaries=CY
         results.append(clean_json(verdict))
 
     summary = {"base_version": base.name, "boundaries": list(boundaries),
+               "executed": executed, "remaining": remaining,
                "timeline": [{"from_frac": f, "version": v.name} for f, v in timeline],
                "cycles": [{k: r.get(k) for k in ("cycle", "model_version", "parent_version", "status", "eval_window", "release_dir")}
                           | {"verdict": r["gate"]["verdict"], "reason": r["gate"]["reason"],
