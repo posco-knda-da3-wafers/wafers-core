@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -49,9 +50,17 @@ from explain import EnsembleTreeSHAPExplainer, to_alarm_causes_records
 from features import FeaturePreprocessor, compute_d0_features_for_tool
 from model import D0EnsembleModel
 
+# 공용 진단 로그 설정 (ml/mlops/logging_config.py): 로그는 stderr, --log-level 로 수준 조절
+_ML_DIR = str(Path(__file__).resolve().parents[1])
+if _ML_DIR not in sys.path:
+    sys.path.append(_ML_DIR)
+from mlops.logging_config import add_log_level_argument, configure_logging, get_logger  # noqa: E402
+
+LOGGER = get_logger("scripts.03_predict")
+
 
 def _parse_args() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="최종 D0 모델 배치 추론·경보·SHAP CLI (폴드별 3전처리기 필수)")
+    ap = argparse.ArgumentParser(description="최종 모델 (18피처) 배치 추론·경보·SHAP CLI (폴드별 3전처리기 필수)")
     ap.add_argument(
         "--models-dir",
         type=Path,
@@ -65,7 +74,7 @@ def _parse_args() -> argparse.Namespace:
         nargs=3,
         default=None,
         metavar=("FOLD1", "FOLD2", "FOLD3"),
-        help="폴드별 D0 18피처 parquet 3개 경로 (0.40/0.475/0.55 순)",
+        help="폴드별 18피처 parquet 3개 경로 (0.40/0.475/0.55 순)",
     )
     ap.add_argument("--raw-tool-parquet", type=Path, default=None, help="단일 장비 4초 원천 parquet")
     ap.add_argument("--tool-id", type=str, default=None)
@@ -89,6 +98,7 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--thr-p2", type=float, default=None)
     ap.add_argument("--no-shap", action="store_true", help="발령 경보의 근사 TreeSHAP 계산 생략")
     ap.add_argument("--out-dir", type=Path, required=True)
+    add_log_level_argument(ap)
     return ap.parse_args()
 
 
@@ -167,6 +177,7 @@ def _resolve_fold_feature_frames(args: argparse.Namespace) -> list[pd.DataFrame]
 
 def main() -> None:
     args = _parse_args()
+    configure_logging(args.log_level)
     ens = D0EnsembleModel.load(args.models_dir)
     thr_p1, thr_p2 = ens.thr_p1, ens.thr_p2
     if args.preset:
@@ -222,7 +233,7 @@ def main() -> None:
             json.dumps(causes_all, indent=2, ensure_ascii=False), encoding="utf-8"
         )
 
-    print(
+    LOGGER.info(
         f"[추론 완료] 행={len(pred_df):,}, 발령={len(disp_df)}건 "
         f"(P1={int(disp_df['is_p1'].sum()) if len(disp_df) else 0}, "
         f"승격={int(disp_df['is_escalation'].sum()) if len(disp_df) else 0}), "

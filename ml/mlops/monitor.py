@@ -5,6 +5,10 @@ PSI는 기준 데이터와 분포가 달라졌다는 뜻이며, 정확도 저하
 """
 import numpy as np
 
+from .logging_config import get_logger
+
+LOGGER = get_logger(__name__)
+
 
 def make_reference(frame, columns, bins=10):
     """기준 구간의 분위수로 센서 구간을 고정한다. 빈 구간에도 0.5를 더해 계산을 안정화한다."""
@@ -50,6 +54,12 @@ def monitor_drift(frame, reference, metrics, valid_ratio, fa_cap=1.5, feedback=N
     triggers = {"major_maintenance", "component_replacement", "new_recipe", "new_equipment"}
     reasons += [f"process_trigger:{event}" for event in operational_events if event in triggers]
     status = "retrain_recommended" if reasons else "warning" if peak >= .10 or warnings else "ok"
+    LOGGER.debug("센서 PSI 상위: %s", dict(sorted(psi.items(), key=lambda x: -x[1])[:5]))
+    if status == "ok":
+        LOGGER.info("운영 감시 정상: PSI 최대 %.3f, 주간 오경보 %s/주 (예산 %s/주)", peak, metrics.get("fa_per_tool_week"), fa_cap)
+    else:
+        LOGGER.warning("운영 감시 %s: 사유=%s 경고=%s (PSI 최대 %.3f, 주간 오경보 %s/주, 유효 비율 %.3f)",
+                       status, reasons or "-", warnings or "-", peak, metrics.get("fa_per_tool_week"), valid_ratio)
     if feedback is not None and not isinstance(feedback, dict):
         import pandas as pd
         records = pd.DataFrame(feedback)

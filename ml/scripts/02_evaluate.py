@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -53,6 +54,14 @@ from evaluate import evaluate_active_interval_track, tool_cluster_bootstrap_ci
 from features import load_or_build_fold_frames
 from model import D0EnsembleModel
 
+# 공용 진단 로그 설정 (ml/mlops/logging_config.py): 로그는 stderr, --log-level 로 수준 조절
+_ML_DIR = str(Path(__file__).resolve().parents[1])
+if _ML_DIR not in sys.path:
+    sys.path.append(_ML_DIR)
+from mlops.logging_config import add_log_level_argument, configure_logging, get_logger  # noqa: E402
+
+LOGGER = get_logger("scripts.02_evaluate")
+
 
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="최종 모델 테스트 평가 CLI (02_evaluate.py)")
@@ -72,11 +81,13 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--thr-p2", type=float, default=None)
     ap.add_argument("--with-ci", action="store_true", help="장비 클러스터 95%% CI(B=2,000) 함께 산출")
     ap.add_argument("--out-json", type=Path, default=None)
+    add_log_level_argument(ap)
     return ap.parse_args()
 
 
 def main() -> None:
     args = _parse_args()
+    configure_logging(args.log_level)
     ens = D0EnsembleModel.load(args.models_dir)
     thr_p1 = ens.thr_p1
     thr_p2 = ens.thr_p2
@@ -141,7 +152,7 @@ def main() -> None:
                     base_df, st_out, ev_df, hit_ids, tool_filter_mask=tmask,
                 )
             results.append(summ)
-            print(
+            LOGGER.info(
                 f"[{sub_name:12s} | {tname:8s}] rec={summ['event_coverage_rate']*100:5.1f}% "
                 f"(new={summ['new_alarm']}, act={summ['covered_by_active']}, late={summ['late']}, miss={summ['missed']}) | "
                 f"prec={summ['dispatch_hit_rate']*100:5.1f}% ({summ['covering_unique_dispatches']}/{summ['total_dispatches']}) | "
@@ -151,6 +162,7 @@ def main() -> None:
     if args.out_json is not None:
         args.out_json.parent.mkdir(parents=True, exist_ok=True)
         args.out_json.write_text(json.dumps(results, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        LOGGER.info("평가 결과 저장: %s (%d개 트랙)", args.out_json, len(results))
 
 
 if __name__ == "__main__":
