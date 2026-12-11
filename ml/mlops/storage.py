@@ -1,9 +1,9 @@
-"""모델 파일과 관리 정보를 나누어 저장하기 위한 어댑터 경계.
+"""모델 파일과 관리 정보를 나누어 저장하기 위한 어댑터 경계 (로컬 파일 기반 MLOps 사이클·데모용).
 
-학습 모델 18개(약 1.4MB)와 설정 파일은 디스크에 두고 SHA-256으로 변경 여부를 확인한다.
-현재 버전·상태·감사 이력도 로컬 JSON/JSONL에 저장한다. DB에 모델 바이너리를 넣지 않는다.
-향후 PostgreSQL에는 db/sql/models.sql처럼 설정·임계값·활성 상태 등 메타데이터를 연결한다.
-아래 DB 어댑터는 기존 명세의 매핑 틀이며, 현재 models 테이블용 변환·트랜잭션 구현은 별도다.
+학습 모델 18개(약 3.5MB)와 설정 파일은 디스크에 두고 SHA-256으로 변경 여부를 확인한다.
+이 모듈의 로컬 레지스트리는 버전·상태·감사 이력을 JSON/JSONL에 저장한다. DB에 모델 바이너리를 넣지 않는다.
+실제 운영의 PostgreSQL 적재·버전 전환은 api/app/jobs/load_release.py 와 api/app/routers/mlops.py 가 맡는다.
+아래 PostgresStorageAdapter 는 그 전에 만든 매핑 틀로 쓰지 않는다 (호출하면 명시적으로 중단).
 """
 from __future__ import annotations
 
@@ -135,10 +135,10 @@ class FileStorageAdapter(StorageAdapter):
 
 
 class PostgresStorageAdapter(StorageAdapter):
-    """향후 DB 연동용 틀. 현재 연결·SQL 쓰기는 구현하지 않아 명시적으로 중단한다.
+    """쓰지 않는 이전 DB 연동 틀. 연결·SQL 쓰기는 구현하지 않아 명시적으로 중단한다.
 
-    아래 필드 매핑은 기존 단순 스키마 기준이다. 실제 models 테이블에 연결할 때는
-    API 계층에서 스키마 변환·인증 정보·트랜잭션을 구현해야 한다.
+    아래 필드 매핑은 이전 단순 스키마 기준이다. 실제 운영 DB(models·model_deployments·model_events)
+    적재는 api/app/jobs/load_release.py 가 트랜잭션으로 처리한다.
     익명화된 초 단위 시각을 실제 공정 날짜로 해석하지 않는다.
     """
     TABLES = ("model_registry", "predictions", "alarms", "alarm_state", "evaluation_metrics", "maintenance_feedback")

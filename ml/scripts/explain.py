@@ -1,7 +1,7 @@
 """
 explain.py
 ==========
-최종 D0(18피처) 3-GBDT×3폴드 앙상블의 근사 TreeSHAP 원인 진단 모듈.
+최종 모델(18피처) 3-GBDT×3폴드 앙상블의 근사 TreeSHAP 원인 진단 모듈.
 
 기능:
   - EnsembleTreeSHAPExplainer: 저장된 네이티브 모델(18개)에서 XGBoost iteration_range를

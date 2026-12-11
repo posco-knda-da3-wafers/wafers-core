@@ -121,7 +121,7 @@ python ml/scripts/publish_release.py --version cooling_3h12h_v1.1               
 | `.github/workflows/load-model.yml` | EC2 적재 워크플로 (수동 실행 + retrain.yml 에서 호출) |
 | `.github/workflows/retrain.yml`, `ml/scripts/retrain_next.py`, `ml/requirements-train.txt` | 주기 자동 재학습 (러너) |
 
-팀원 1사이클 데모(파일 레지스트리 `registry/state.json` 기반): `05_monitor_drift.py`, `06_retrain_and_gate.py`, `07_shadow_eval.py`, `run_rolling_demo.py`, `verify_run.py`, `rollback.py`, `run_mlops_bridge.py`.
+팀원 1사이클 데모(파일 레지스트리 `registry/state.json` 기반): `05_monitor_drift.py`, `06_retrain_and_gate.py`, `07_shadow_eval.py`, `run_rolling_demo.py`, `verify_run.py`, `rollback.py`.
 로컬 실험용으로만 남아 있고 배포·DB·대시보드 경로에서는 쓰지 않는다 (API 는 5단계에서 DB 기반으로 교체됨).
 
 ## 검증
