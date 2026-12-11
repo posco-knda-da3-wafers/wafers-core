@@ -15,8 +15,8 @@ DROP TABLE IF EXISTS models CASCADE;
 CREATE TABLE models (
   model_version       varchar(64)      PRIMARY KEY,
   model_name          text             NOT NULL,                                  -- manifest.model_name
-  p1_hours            smallint         NOT NULL CHECK (p1_hours > 0),             -- P1(긴급) 예측 구간(h). 3h12h 모델=3, 구형=6
-  p2_hours            smallint         NOT NULL CHECK (p2_hours > p1_hours),      -- P2(예방) 예측 구간(h). 3h12h 모델=12, 구형=24
+  p1_hours            smallint         NOT NULL CHECK (p1_hours > 0),             -- P1(긴급) 예측 구간(h). 3h12h 모델=3
+  p2_hours            smallint         NOT NULL CHECK (p2_hours > p1_hours),      -- P2(예방) 예측 구간(h). 3h12h 모델=12
   thr_p1              double precision NOT NULL CHECK (thr_p1 BETWEEN 0 AND 1),   -- P1 경보 기준 확률
   thr_p2              double precision NOT NULL CHECK (thr_p2 BETWEEN 0 AND 1),   -- P2 경보 기준 확률
   debounce_steps      smallint         NOT NULL CHECK (debounce_steps > 0),       -- 연속 몇 번 넘어야 발령하는지

@@ -41,63 +41,61 @@ def test_storage_paths_roundtrip_and_db_is_explicit(tmp_path):
 def test_postgres_registry_mapping_keeps_core_required_fields():
     cfg = {"model_name": "cooling_early_warning", "features": list(CORE_FEATURES), "thresholds": [.2, .3],
            "alarm": {"debounce_steps": 2, "cooldown_hours": 12, "escalation": True}, "fold_weights": [.25, .35, .4],
-           "family_weights": {"6": {"lgb": 1.}, "24": {"lgb": 1.}}, "locked_trees": {}, "split_spec": {}}
+           "family_weights": {"3": {"lgb": 1.}, "12": {"lgb": 1.}}, "locked_trees": {}, "split_spec": {}}
     row = PostgresStorageAdapter.registry_row({"model_version": "v1", "config": cfg, "config_fingerprint": fingerprint(cfg), "artifact_uri": "models/v1"})
     assert len(row["features_json"]) == 18 and row["p1_escalation_enabled"] is True
     assert row["is_active"] is False
 
 
-@pytest.mark.parametrize("windows", [(3, 12), (6, 24)])
-def test_manifest_track_loading_and_registry_mapping(tmp_path, monkeypatch, windows):
-    """새 구간과 기존 구간 모두 실제 트랙 키·임계값으로 예측하고 DB 메타데이터를 만든다."""
+def test_manifest_track_loading_and_registry_mapping(tmp_path, monkeypatch):
+    """3h·12h 트랙 키·임계값으로 예측하고 DB 메타데이터를 만든다."""
     from types import SimpleNamespace
     from mlops.runtime import model as runtime_model
     from mlops.pipeline import public_config, set_thresholds
 
+    windows = (3, 12)
     files = {f"p{i}_{w}h": {f: [f"p{i}_{w}h_{f}"] for f in runtime_model.FAMILIES}
              for i, w in enumerate(windows, 1)}
     manifest = {"features": list(CORE_FEATURES), "fold_weights": [1.], "model_files": files,
-                "thresholds": {"thr_p1_cal_0p8_fa_wk": .2, "thr_p2_cal_1p5_fa_wk": .3}}
+                "horizons_hours": list(windows), "thresholds": {"thr_p1": .081336, "thr_p2": .127950,
+                                                                "thr_p1_cal_0p8_fa_wk": .081336, "thr_p2_cal_1p5_fa_wk": .127950}}
     for i, w in enumerate(windows, 1):
         manifest[f"fam_weights_p{i}_{w}h"] = dict.fromkeys(runtime_model.FAMILIES, 1.)
         manifest[f"locked_trees_p{i}_{w}h"] = dict.fromkeys(runtime_model.FAMILIES, 25)
-    if windows == (3, 12):
-        manifest["horizons_hours"] = list(windows)
-        manifest["thresholds"].update(thr_p1=.081336, thr_p2=.127950)
     store = FileStorageAdapter(tmp_path)
     store.write_json("final_ensemble_manifest.json", manifest)
     monkeypatch.setattr(runtime_model, "load_native_model", lambda family, path: SimpleNamespace(
         predict_proba=lambda x: np.full(len(x), .25 if path.name.startswith("p1_") else .75)))
     model = runtime_model.COREEnsembleModel.load(tmp_path)
     assert model.horizons == windows
-    assert model.thr_p1 == (.081336 if windows == (3, 12) else .2)
+    assert model.thr_p1 == .081336
     result = model.predict_proba([np.zeros((2, 18), dtype=np.float32)])
     np.testing.assert_allclose(result["p1_prob"], .25)
     np.testing.assert_allclose(result["p2_prob"], .75)
     config = public_config(manifest, [])
-    assert ("horizons_hours" in config) == (windows == (3, 12))
+    assert config["horizons_hours"] == [3, 12]
     row = PostgresStorageAdapter.registry_row({"model_version": "test", "config": config,
           "config_fingerprint": fingerprint(config), "artifact_uri": "models/test"})
     assert row["fam_weights_p1_json"] == manifest[f"fam_weights_p1_{windows[0]}h"]
     assert row["fam_weights_p2_json"] == manifest[f"fam_weights_p2_{windows[1]}h"]
     set_thresholds(tmp_path, (.11, .22))
     updated = store.read_json("final_ensemble_manifest.json")["thresholds"]
-    assert updated["thr_p1"] == updated["thr_p1_cal_0p8_fa_wk"] == .11
-    assert updated["thr_p2"] == updated["thr_p2_cal_1p5_fa_wk"] == .22
+    assert (updated["thr_p1"], updated["thr_p2"]) == (.11, .22)
+    assert not any("_cal_" in k and k.endswith("_fa_wk") for k in updated)
     manifest["horizons_hours"] = [1, 2]
     store.write_json("final_ensemble_manifest.json", manifest)
     with pytest.raises(ValueError, match="horizons"):
         runtime_model.COREEnsembleModel.load(tmp_path)
 
 
-def test_checkpoint_grid_preserves_legacy_prediction_boundary():
-    """예측 구간만 바꿔도 센서 이력 24시간과 기존 모델의 관측 종료 경계는 유지한다."""
+def test_checkpoint_grid_uses_sensor_warmup_and_label_window():
+    """체크포인트는 센서 이력 24시간 이후 시작하고, 12h 라벨 창만큼 앞에서 끝난다."""
     from mlops.runtime.data import build_checkpoint_times
     rows = np.array([0., 100 * 3600.])
-    new = build_checkpoint_times(rows, np.array([]))
-    old = build_checkpoint_times(rows, np.array([]), label_window_hours=24)
-    assert new[0] == old[0] == 24 * 3600
-    assert new[-1] - old[-1] == 12 * 3600
+    grid = build_checkpoint_times(rows, np.array([]))
+    assert grid[0] == 24 * 3600
+    end = (100 - 12) * 3600  # 마지막 행 - 12h 라벨 창 (배타)
+    assert end - 600 <= grid[-1] < end
 
 
 @pytest.mark.parametrize("nested", [True, False])
@@ -110,13 +108,15 @@ def test_demo_smoke_test_path_supports_repository_and_portable_layout(tmp_path, 
     assert smoke_test_path(module) == expected
 
 
-@pytest.mark.parametrize("windows,recall,f2,fa,count", [((3, 12), .731, .562, 1.68, 171), ((6, 24), .703, .629, 1.07, 175)])
-def test_offline_benchmark_and_summary_are_horizon_aware(windows, recall, f2, fa, count):
+def test_offline_benchmark_and_summary_use_3h12h_baseline():
     from mlops.policy import offline_benchmark, benchmark_for_report, benchmark_label
     from mlops.demo import summary
+    windows, recall, f2, fa, count = (3, 12), .731, .562, 1.68, 171
     benchmark = offline_benchmark(windows)
+    with pytest.raises(ValueError):
+        offline_benchmark((6, 24))
     assert (benchmark["recall"], benchmark["f2"], benchmark["fa_per_week"], benchmark["observable_events"]) == (recall, f2, fa, count)
-    assert benchmark_for_report({"shadow": {"v1.0": {"metrics": {"20_tools": {"eval_window_h": windows[1]}}}}}) == benchmark
+    assert benchmark_for_report({}) == benchmark_for_report({"horizons_hours": [3, 12]}) == benchmark
     report = {"benchmark_scope": benchmark, "shadow": {}, "drift": {"status": "warning"},
               "decision": {"gate_verdict": "hold", "rollback_drill": {}, "active_after_rollback_drill": "v1.0"},
               "verification": {"external_paths_unchanged": True}}
@@ -307,7 +307,7 @@ def test_native_fixed_learners_deterministic_and_three_fold_contract():
         assert np.array_equal(p, wrapped.predict_proba(f[list(CORE_FEATURES)].to_numpy()))
         assert np.isfinite(p).all() and ((p >= 0) & (p <= 1)).all()
         families[family] = [wrapped] * 3
-    m = COREEnsembleModel(list(CORE_FEATURES), {6: families, 24: families}, {6: {k: 1/3 for k in families}, 24: {k: 1/3 for k in families}})
+    m = COREEnsembleModel(list(CORE_FEATURES), {3: families, 12: families}, {3: {k: 1/3 for k in families}, 12: {k: 1/3 for k in families}})
     assert np.isfinite(m.predict_proba([f, f, f])["p2_prob"]).all()
     with pytest.raises(ValueError): m.predict_proba(f)
 

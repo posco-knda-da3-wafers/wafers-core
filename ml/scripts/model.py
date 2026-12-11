@@ -39,6 +39,7 @@ from config import (
     FAMILIES,
     FINAL_MODELS_DIR,
     FOLD_WEIGHTS,
+    HORIZONS,
     HOURS_COOL,
     LF_FOLDS,
     NO_FUTURE_FAULT_HOURS,
@@ -315,7 +316,7 @@ def compute_model_fingerprint(features: list[str] | tuple[str, ...] = D0_FEATURE
 # ---------------------------------------------------------------------------
 @dataclass
 class D0EnsembleModel:
-    """두 예측 구간의 18개 모델을 묶는다. 저장된 구간에 맞춰 구형 모델도 읽는다."""
+    """3h·12h 두 예측 구간의 18개 모델을 묶는다."""
 
     features: list[str]
     models_by_w: dict[int, dict[str, list[LoadedBaseModel]]]
@@ -330,7 +331,7 @@ class D0EnsembleModel:
     @property
     def horizons(self) -> tuple[int, int]:
         windows = tuple(sorted(self.models_by_w))
-        if windows not in {(3, 12), (6, 24)}:
+        if windows != HORIZONS:
             raise ValueError(f"Unsupported model horizons: {windows}")
         return windows
 
@@ -431,9 +432,6 @@ class D0EnsembleModel:
             "thresholds": {
                 "thr_p1": float(self.thr_p1),
                 "thr_p2": float(self.thr_p2),
-                # 기존 DB 적재 코드가 읽는 키도 유지한다. 실제 값은 현재 보정 결과다.
-                "thr_p1_cal_0p8_fa_wk": float(self.thr_p1),
-                "thr_p2_cal_1p5_fa_wk": float(self.thr_p2),
                 "debounce_steps": ALARM_DEBOUNCE_STEPS,
                 "cooldown_hours": ALARM_COOLDOWN_HOURS,
                 "p1_escalation_during_p2_cooldown": True,
@@ -452,9 +450,9 @@ class D0EnsembleModel:
         mdir = Path(os.environ.get("WAFERS_MODELS_DIR", FINAL_MODELS_DIR)) if models_dir is None else Path(models_dir)
         manifest = json.loads((mdir / "final_ensemble_manifest.json").read_text(encoding="utf-8"))
         files = manifest["model_files"]
-        windows = (3, 12) if "p1_3h" in files and "p2_12h" in files else (6, 24)
-        if tuple(manifest.get("horizons_hours", windows)) != windows:
-            raise ValueError("Manifest horizons do not match model files")
+        windows = HORIZONS
+        if tuple(manifest.get("horizons_hours") or ()) != windows or not {"p1_3h", "p2_12h"} <= set(files):
+            raise ValueError(f"Unsupported manifest: 3h·12h 모델만 지원합니다 (horizons_hours={manifest.get('horizons_hours')})")
         models_by_w = {w: {} for w in windows}
         for track, window in enumerate(windows, 1):
             for family in FAMILIES:
@@ -465,8 +463,8 @@ class D0EnsembleModel:
             models_by_w=models_by_w,
             fam_weights_by_w={w: {k: float(v) for k, v in manifest[f"fam_weights_p{track}_{w}h"].items()} for track, w in enumerate(windows, 1)},
             fold_weights=[float(x) for x in manifest["fold_weights"]],
-            thr_p1=float(thrs.get("thr_p1", thrs.get("thr_p1_cal_0p8_fa_wk", .180233 if windows == (6, 24) else DEFAULT_THR_P1))),
-            thr_p2=float(thrs.get("thr_p2", thrs.get("thr_p2_cal_1p5_fa_wk", .273669 if windows == (6, 24) else DEFAULT_THR_P2))),
+            thr_p1=float(thrs["thr_p1"]),
+            thr_p2=float(thrs["thr_p2"]),
             locked_trees_by_w={w: manifest.get(f"locked_trees_p{track}_{w}h", {}) for track, w in enumerate(windows, 1)},
             config_fingerprint=str(manifest.get("config_fingerprint", "")),
             model_name=str(manifest.get("model_name", "cooling_early_warning")))

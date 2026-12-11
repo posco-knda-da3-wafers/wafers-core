@@ -94,8 +94,8 @@ def mark_fault_episodes(events_df: pd.DataFrame, etching_times: np.ndarray | Non
             episode_id[row_i] = next_ep
     if has_etch:
         ev_times = events['event_time'].to_numpy(dtype=np.float64)
-        rows_24h = np.searchsorted(etching_times, ev_times, side='right') - np.searchsorted(etching_times, ev_times - label_window_hours * SECONDS_PER_HOUR, side='left')
-        is_observable = rows_24h >= OBSERVABLE_MIN_ETCHING_ROWS
+        rows_in_window = np.searchsorted(etching_times, ev_times, side='right') - np.searchsorted(etching_times, ev_times - label_window_hours * SECONDS_PER_HOUR, side='left')
+        is_observable = rows_in_window >= OBSERVABLE_MIN_ETCHING_ROWS
     else:
         is_observable = np.ones(len(events), dtype=bool)
     events['is_onset'] = is_onset

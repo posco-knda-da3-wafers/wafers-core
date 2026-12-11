@@ -11,7 +11,7 @@ import pandas as pd
 import xgboost
 from catboost import CatBoostClassifier, Pool
 from sklearn.metrics import average_precision_score
-from .config import ALARM_COOLDOWN_HOURS, ALARM_DEBOUNCE_STEPS, BUFFER_MAX_HOURS, CAL_END_FRAC, CAL_START_FRAC, CORE_FEATURES, DEFAULT_THR_P1, DEFAULT_THR_P2, EXCLUDED_TOOL, FAMILIES, FINAL_MODELS_DIR, FOLD_WEIGHTS, HOURS_COOL, LF_FOLDS, NO_FUTURE_FAULT_HOURS, PRESSURE_HIGH_OPERATIONAL_RULES, RANDOM_SEED, SPLIT_PURGE_HOURS, STAGE2_STATUS, TEST_START_FRAC, TRAIN_STRIDE_STEPS
+from .config import HORIZONS, ALARM_COOLDOWN_HOURS, ALARM_DEBOUNCE_STEPS, BUFFER_MAX_HOURS, CAL_END_FRAC, CAL_START_FRAC, CORE_FEATURES, DEFAULT_THR_P1, DEFAULT_THR_P2, EXCLUDED_TOOL, FAMILIES, FINAL_MODELS_DIR, FOLD_WEIGHTS, HOURS_COOL, LF_FOLDS, NO_FUTURE_FAULT_HOURS, PRESSURE_HIGH_OPERATIONAL_RULES, RANDOM_SEED, SPLIT_PURGE_HOURS, STAGE2_STATUS, TEST_START_FRAC, TRAIN_STRIDE_STEPS
 from .data import fresh_mask, prepare_train_indices
 
 @dataclass
@@ -183,7 +183,7 @@ def compute_model_fingerprint(features: list[str] | tuple[str, ...]=CORE_FEATURE
 
 @dataclass
 class COREEnsembleModel:
-    """두 예측 구간의 18개 모델을 묶는다. 저장된 구간에 맞춰 구형 모델도 읽는다."""
+    """3h·12h 두 예측 구간의 18개 모델을 묶는다."""
     features: list[str]
     models_by_w: dict[int, dict[str, list[LoadedBaseModel]]]
     fam_weights_by_w: dict[int, dict[str, float]]
@@ -197,7 +197,7 @@ class COREEnsembleModel:
     @property
     def horizons(self) -> tuple[int, int]:
         windows = tuple(sorted(self.models_by_w))
-        if windows not in {(3, 12), (6, 24)}:
+        if windows != HORIZONS:
             raise ValueError(f'Unsupported model horizons: {windows}')
         return windows
 
@@ -268,8 +268,7 @@ class COREEnsembleModel:
                     else:
                         raise ValueError(fam)
                     saved_files[w_tag][fam].append(fp.name)
-        # DB 적재 호환 키와 중립 키에 같은 현재 임계값을 기록한다.
-        manifest = {'model_name': self.model_name, 'config_fingerprint': self.config_fingerprint or compute_model_fingerprint(self.features), 'features': list(self.features), 'imbalance_method': 'none', 'es_weighted': False, 'folds': [list(f) for f in LF_FOLDS], 'fold_weights': list(self.fold_weights), f'fam_weights_p1_{self.horizons[0]}h': {k: float(v) for k, v in self.fam_weights_by_w[self.horizons[0]].items()}, f'fam_weights_p2_{self.horizons[1]}h': {k: float(v) for k, v in self.fam_weights_by_w[self.horizons[1]].items()}, f'locked_trees_p1_{self.horizons[0]}h': self.locked_trees_by_w.get(self.horizons[0], {}), f'locked_trees_p2_{self.horizons[1]}h': self.locked_trees_by_w.get(self.horizons[1], {}), 'horizons_hours': list(self.horizons), 'thresholds': {'thr_p1': float(self.thr_p1), 'thr_p2': float(self.thr_p2), 'thr_p1_cal_0p8_fa_wk': float(self.thr_p1), 'thr_p2_cal_1p5_fa_wk': float(self.thr_p2), 'debounce_steps': ALARM_DEBOUNCE_STEPS, 'cooldown_hours': ALARM_COOLDOWN_HOURS, 'p1_escalation_during_p2_cooldown': True}, 'stage2_status': STAGE2_STATUS, 'pressure_high_operational_rules': list(PRESSURE_HIGH_OPERATIONAL_RULES), 'model_files': saved_files}
+        manifest = {'model_name': self.model_name, 'config_fingerprint': self.config_fingerprint or compute_model_fingerprint(self.features), 'features': list(self.features), 'imbalance_method': 'none', 'es_weighted': False, 'folds': [list(f) for f in LF_FOLDS], 'fold_weights': list(self.fold_weights), f'fam_weights_p1_{self.horizons[0]}h': {k: float(v) for k, v in self.fam_weights_by_w[self.horizons[0]].items()}, f'fam_weights_p2_{self.horizons[1]}h': {k: float(v) for k, v in self.fam_weights_by_w[self.horizons[1]].items()}, f'locked_trees_p1_{self.horizons[0]}h': self.locked_trees_by_w.get(self.horizons[0], {}), f'locked_trees_p2_{self.horizons[1]}h': self.locked_trees_by_w.get(self.horizons[1], {}), 'horizons_hours': list(self.horizons), 'thresholds': {'thr_p1': float(self.thr_p1), 'thr_p2': float(self.thr_p2), 'debounce_steps': ALARM_DEBOUNCE_STEPS, 'cooldown_hours': ALARM_COOLDOWN_HOURS, 'p1_escalation_during_p2_cooldown': True}, 'stage2_status': STAGE2_STATUS, 'pressure_high_operational_rules': list(PRESSURE_HIGH_OPERATIONAL_RULES), 'model_files': saved_files}
         mpath = out_dir / 'final_ensemble_manifest.json'
         mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
         return mpath
@@ -280,12 +279,12 @@ class COREEnsembleModel:
         mdir = Path(os.environ.get('WAFERS_MODELS_DIR', FINAL_MODELS_DIR)) if models_dir is None else Path(models_dir)
         manifest = json.loads((mdir / 'final_ensemble_manifest.json').read_text(encoding='utf-8'))
         files = manifest['model_files']
-        windows = (3, 12) if 'p1_3h' in files and 'p2_12h' in files else (6, 24)
-        if tuple(manifest.get('horizons_hours', windows)) != windows:
-            raise ValueError('Manifest horizons do not match model files')
+        windows = HORIZONS
+        if tuple(manifest.get('horizons_hours') or ()) != windows or not {'p1_3h', 'p2_12h'} <= set(files):
+            raise ValueError(f'Unsupported manifest: 3h·12h 모델만 지원합니다 (horizons_hours={manifest.get("horizons_hours")})')
         models_by_w = {w: {} for w in windows}
         for track, window in enumerate(windows, 1):
             for family in FAMILIES:
                 models_by_w[window][family] = [load_native_model(family, mdir / name) for name in files[f'p{track}_{window}h'][family]]
         thrs = manifest.get('thresholds', {})
-        return cls(features=list(manifest['features']), models_by_w=models_by_w, fam_weights_by_w={w: {k: float(v) for k, v in manifest[f'fam_weights_p{track}_{w}h'].items()} for track, w in enumerate(windows, 1)}, fold_weights=[float(x) for x in manifest['fold_weights']], thr_p1=float(thrs.get('thr_p1', thrs.get('thr_p1_cal_0p8_fa_wk', 0.180233 if windows == (6, 24) else DEFAULT_THR_P1))), thr_p2=float(thrs.get('thr_p2', thrs.get('thr_p2_cal_1p5_fa_wk', 0.273669 if windows == (6, 24) else DEFAULT_THR_P2))), locked_trees_by_w={w: manifest.get(f'locked_trees_p{track}_{w}h', {}) for track, w in enumerate(windows, 1)}, config_fingerprint=str(manifest.get('config_fingerprint', '')), model_name=str(manifest.get('model_name', 'cooling_early_warning')))
+        return cls(features=list(manifest['features']), models_by_w=models_by_w, fam_weights_by_w={w: {k: float(v) for k, v in manifest[f'fam_weights_p{track}_{w}h'].items()} for track, w in enumerate(windows, 1)}, fold_weights=[float(x) for x in manifest['fold_weights']], thr_p1=float(thrs['thr_p1']), thr_p2=float(thrs['thr_p2']), locked_trees_by_w={w: manifest.get(f'locked_trees_p{track}_{w}h', {}) for track, w in enumerate(windows, 1)}, config_fingerprint=str(manifest.get('config_fingerprint', '')), model_name=str(manifest.get('model_name', 'cooling_early_warning')))
