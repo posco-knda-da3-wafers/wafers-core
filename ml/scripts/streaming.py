@@ -2,7 +2,7 @@
 streaming.py
 ============
 장비별 10분 체크포인트 단위로 4초 원천 텔레메트리와 고장 이벤트를 증분 수신해
-폴드별(ref<=0.40/0.475/0.55) D0 18피처 산출 -> 3-GBDT 앙상블 추론 ->
+폴드별(ref<=0.40/0.475/0.55) 최종 18피처 산출 -> 3-GBDT 앙상블 추론 ->
 운영 경보 상태머신 -> 근사 TreeSHAP 원인진단까지 단일 호출로 처리하는 스트리밍 워커 API.
 
 핵심 안전장치 (DB `db/sql/` 스키마 정합 및 프로덕션 방어):
@@ -342,7 +342,7 @@ class StreamingWorker:
         tool_id: str,
         etch_df: pd.DataFrame,
     ) -> tuple[list[np.ndarray], list[np.ndarray]]:
-        """5개 D0 센서를 3개 폴드 전처리기로 정규화하고 [pbn, rot, p, flow, ion_below_n3] 행렬 생성."""
+        """5개 입력 센서를 3개 폴드 전처리기로 정규화하고 [pbn, rot, p, flow, ion_below_n3] 행렬 생성."""
         norm_by_prep: list[np.ndarray] = []
         const_by_prep: list[np.ndarray] = []
         for prep in self.preprocessors:

@@ -33,13 +33,13 @@ PREPROCESSORS_DIR = Path(os.environ.get("WAFERS_PREPROCESSORS_DIR", FINAL_MODELS
 FOLD_CACHE_DIR = OUTPUTS_DIR / "fold_cache"
 
 # ---------------------------------------------------------------------------
-# 2. 원천 컬럼 및 최종 D0 18피처 명세 (순서 고정 — manifest와 1:1 일치)
+# 2. 원천 컬럼 및 최종 모델 18피처 명세 (순서 고정 — manifest와 1:1 일치)
 # ---------------------------------------------------------------------------
 TIME_COLUMN = "time"
 TOOL_COLUMN = "Tool"
 SHUTTER_COLUMN = "FIXTURESHUTTERPOSITION"
 
-# D0 18피처 계산에 실제로 필요한 최소 물리센서 5채널 + PM 카운터 3채널
+# 최종 18피처 계산에 실제로 필요한 최소 물리센서 5채널 + PM 카운터 3채널
 D0_SENSOR_CHANNELS: tuple[str, ...] = (
     "ETCHPBNGASREADBACK",
     "ACTUALROTATIONANGLE",
@@ -68,7 +68,7 @@ FAULT_TYPE_BY_TTF_COLUMN: dict[str, str] = {
     "TTF_Flowcool leak": "leak",
 }
 
-# 최종 확정 D0 18피처 (이력 8 + 10분 센서/PM 10, 4초 HF·잔차 완전 제외)
+# 최종 확정 18피처 (이력 8 + 10분 센서/PM 10, 4초 HF·잔차 완전 제외)
 D0_HISTORY_FEATURES: tuple[str, ...] = (
     "hours_since_fault_any",
     "hours_since_fault_pressure_low",
