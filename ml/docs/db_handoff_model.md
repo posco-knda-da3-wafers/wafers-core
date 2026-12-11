@@ -1,9 +1,10 @@
-# 모델 → DB 핸드오프 명세서 (최종 `D0` 18피처+무가중 기준)
+# 모델 → DB 핸드오프 명세서 (`cooling_3h12h_v1.0`, `D0` 18피처+무가중)
 
-> **기준 모델**: `Final_D0_unweighted` (`D0` 18피처, 불균형처리 `none`, 4초 HF 제외)
+> **기준 모델**: `cooling_3h12h_v1.0` (P1 3h / P2 12h, `D0` 18피처, 불균형처리 `none`, 4초 HF 제외)
+> **실제 DB 스키마**: 현재 운영 스키마는 `db/sql/*.sql`·[`db/docs/erd.md`](../../db/docs/erd.md) 가 기준이다. 아래 2장의 테이블 제안(`model_registry`, `evaluation_metrics` 등)은 설계 단계 명세로, 실제 테이블 이름·컬럼과 다를 수 있다.
 > **구현 패키지**: `ml/scripts/` (라이브러리: `config`, `data`, `features`, `model`, `alarm`, `explain`, `evaluate`, `streaming` · 실행 스크립트: `01_train.py`, `02_evaluate.py`, `03_predict.py`, `04_export_for_db.py`)
 > **DB 기준 스키마**: `db/sql/001_schema.sql` (PostgreSQL + TimescaleDB)
-> **산출물 경로**: `outputs/final_system/` (모델·평가 기준 산출물), `outputs/db_export/` (DB 적재용 CSV 4종)
+> **산출물 경로**: `outputs/models/` (모델·manifest·전처리기), `outputs/db_export/` (DB 적재용 CSV 4종), `outputs/releases/<버전>/` (적재 단위 릴리스)
 
 ---
 
@@ -11,7 +12,7 @@
 
 | 구성요소 | 운영 상태 | DB 연동 정책 | 비고 |
 |---|---|---|---|
-| **메인 냉각손실 경보 (`P1` 6h / `P2` 24h)** | **운영 (활성)** | `predictions` → `alarm_state` → `alarms` 적재 | 3-GBDT(LGB/XGB/Cat) × 3폴드 로짓 앙상블(총 18모델), `P1=0.180233` / `P2=0.273669` (기본 FA 1.5 기준) |
+| **메인 냉각손실 경보 (`P1` 3h / `P2` 12h)** | **운영 (활성)** | `predictions` → `alarm_state` → `alarms` 적재 | 3-GBDT(LGB/XGB/Cat) × 3폴드 로짓 앙상블(총 18모델), `P1=0.081336` / `P2=0.127950` (운영점 FA 2.0 기준) |
 | **원인 진단 (근사 앙상블 TreeSHAP)** | **운영 (활성)** | 경보 발령 시 `alarm_causes` 적재 | 이력(8피처) / 센서(10피처) 분리, 음수(보호요인) 포함 원값 저장, 6개 설비 부위 매핑 |
 | **고압(`pressure_high`) 재가동 규칙** | **운영 (`R2`/`R4`만 활성)** | `predictions`(또는 별도 규칙 플래그) 및 `alarms`(`tier=PRESSURE_HIGH_R2/R4`) 적재 | **`R2`**(12h+ 정지 후 재가동 2h 이내), **`R4`**(`R2` OR 24h 내 고압 재발)만 운영; `R3`/`R5`는 참고용 제외 |
 | **Stage 2 (저압 vs 누출 유형 분해)** | **비활성 (`disabled`)** | **`alarms` / 알람 카드 / 운영 API에서 완전 제외** | `model_registry.stage2_status = 'disabled'`, 과거 참고 지표만 `evaluation_metrics`에 선택 보관 |
@@ -84,27 +85,27 @@
 - **PK**: `model_version` (`VARCHAR(64)`)
 - **역할**: 추론·SHAP·대시보드가 참조하는 단일 진실원천(SSOT). 운영점 전환(FA 스윕 프리셋) 시 임계값 프리셋 관리 포함.
 
-| 컬럼명 | 타입 | 제약 | 설명 | 실제 예시값 (`Final_D0_unweighted`) |
+| 컬럼명 | 타입 | 제약 | 설명 | 실제 예시값 (`cooling_3h12h_v1.0`) |
 |---|---|---|---|---|
-| `model_version` | `VARCHAR(64)` | PK | 배포 버전 ID | `'d0_unweighted_v1.0'` |
-| `model_name` | `VARCHAR(64)` | NOT NULL | 모델 식별명 | `'Final_D0_unweighted'` |
-| `config_fingerprint` | `CHAR(64)` | NOT NULL, UNIQUE | SHA-256 설정 해시 | `'4b746c90678b955f1eb5a187114207ea6126a5b4a850641e7c7dbaf1acaff82b'` |
+| `model_version` | `VARCHAR(64)` | PK | 배포 버전 ID | `'cooling_3h12h_v1.0'` |
+| `model_name` | `VARCHAR(64)` | NOT NULL | 모델 식별명 | `'cooling_early_warning'` |
+| `config_fingerprint` | `CHAR(64)` | NOT NULL, UNIQUE | SHA-256 설정 해시 | `'0cc01c646b3eab1720f71649c798201ae5313d136f241541d1d9e3e5d42b2df7'` |
 | `features_json` | `JSONB` | NOT NULL | **정확한 18피처 목록·순서** (순서 변경 금지) | `["hours_since_fault_any", ..., "hours_since_aux_reset"]` |
 | `imbalance_method` | `VARCHAR(32)` | NOT NULL | 불균형 처리 방식 | `'none'` (`es_weighted=false`) |
-| `thr_p1` | `DOUBLE PRECISION` | NOT NULL | P1(6h) 운영 임계값 (기본 cal 0.8 FA/wk) | `0.180233` |
-| `thr_p2` | `DOUBLE PRECISION` | NOT NULL | P2(24h) 운영 임계값 (기본 cal 1.5 FA/wk) | `0.273669` |
-| `operating_point_preset` | `VARCHAR(32)` | NOT NULL | 활성 운영점 프리셋 (FA 스윕 연동) | `'FA_1.5_balanced'` (대안: `FA_1.0_fp_costly`, `FA_2.0_fn_costly` 등) |
+| `thr_p1` | `DOUBLE PRECISION` | NOT NULL | P1(3h) 운영 임계값 (보정 목표 1.0667 FA/wk) | `0.081336` |
+| `thr_p2` | `DOUBLE PRECISION` | NOT NULL | P2(12h) 운영 임계값 (보정 목표 2.0 FA/wk) | `0.127950` |
+| `operating_point_preset` | `VARCHAR(32)` | NOT NULL | 활성 운영점 프리셋 (FA 스윕 연동) | `'FA_2.0'` |
 | `debounce_steps` | `SMALLINT` | NOT NULL | 연속 임계 초과 횟수 | `2` (20분) |
 | `cooldown_hours` | `DOUBLE PRECISION` | NOT NULL | active 유지 및 재알림 억제 시간 | `12.0` |
 | `p1_escalation_enabled` | `BOOLEAN` | NOT NULL | P2 쿨다운 중 P1 긴급 승격 허용 | `TRUE` |
 | `fold_weights_json` | `JSONB` | NOT NULL | 3-Fold 확장창 가중치 | `[0.25, 0.35, 0.40]` |
-| `fam_weights_p1_json` | `JSONB` | NOT NULL | P1 패밀리 로짓 가중치 | `{"lgb": 0.32577, "xgb": 0.32851, "cat": 0.34572}` |
-| `fam_weights_p2_json` | `JSONB` | NOT NULL | P2 패밀리 로짓 가중치 | `{"lgb": 0.30288, "xgb": 0.31475, "cat": 0.38237}` |
-| `locked_trees_json` | `JSONB` | NOT NULL | Fold3 고정 트리수 및 XGB `best_iteration` 범위 | `{"p1_fold3":{"lgb":299,"xgb":250,"cat":84},"p2_fold3":{"lgb":250,"xgb":216,"cat":80},"xgb_iter_end":{"p1_f1":263,"p1_f2":236,"p2_f1":210,"p2_f2":221}}` |
+| `fam_weights_p1_json` | `JSONB` | NOT NULL | P1 패밀리 로짓 가중치 | `{"lgb": 0.48868, "xgb": 0.25674, "cat": 0.25458}` |
+| `fam_weights_p2_json` | `JSONB` | NOT NULL | P2 패밀리 로짓 가중치 | `{"lgb": 0.28583, "xgb": 0.36345, "cat": 0.35072}` |
+| `locked_trees_json` | `JSONB` | NOT NULL | Fold3 고정 트리수 및 XGB `best_iteration` 범위 | `{"p1_3h":{"lgb":246,"xgb":234,"cat":72},"p2_12h":{"lgb":244,"xgb":231,"cat":94}}` |
 | `split_spec_json` | `JSONB` | NOT NULL | 학습·튜닝·보정·테스트 분할 및 purge | `{"folds":[["fold1",0.4,0.475],["fold2",0.475,0.55],["fold3",0.55,null]],"cal":[0.55,0.7],"test":[0.7,1.0],"purge_h":72}` |
 | `stage2_status` | `VARCHAR(32)` | NOT NULL | Stage 2 상태 (**비활성 고정**) | `'disabled'` |
 | `pressure_high_rules_json` | `JSONB` | NOT NULL | 활성 고압 규칙 목록 | `["R2","R4"]` |
-| `artifact_uri` | `TEXT` | NOT NULL | 18개 네이티브 모델 + 전처리 기준 파일 경로 | `'outputs/final_system/models/'` |
+| `artifact_uri` | `TEXT` | NOT NULL | 18개 네이티브 모델 + 전처리 기준 파일 경로 | `'outputs/releases/cooling_3h12h_v1.0/bundle/'` |
 | `is_active` | `BOOLEAN` | NOT NULL | 현재 운영 모델 여부 | `TRUE` |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | 등록 시각 | `'2026-11-30T08:50:00+09:00'` |
 
@@ -112,7 +113,7 @@
 
 ### 2-2. `feature_subsystem_mapping` (18피처 → 6부위 → 권장조치 마스터)
 - **PK**: `feature_name` (`VARCHAR(64)`)
-- **원천 파일**: `outputs/final_system/feature_subsystem_mapping_18.csv` (18행 그대로 적재 가능)
+- **원천 파일**: `outputs/models/feature_subsystem_mapping_18.csv` (18행 그대로 적재 가능. 릴리스에는 `--bundle` 폴더에 있을 때만 포함되며 적재기에서는 선택 항목)
 
 | 컬럼명 | 타입 | 제약 | 설명 | 실제 예시값 |
 |---|---|---|---|---|
@@ -142,11 +143,11 @@
 |---|---|---|---|---|
 | `tool_id` | `VARCHAR(16)` | PK, NOT NULL | 장비 ID | `'01M02'` |
 | `checkpoint_ts` | `TIMESTAMPTZ` | PK, NOT NULL | 10분 체크포인트 시각 | `'2026-11-30T09:10:00+09:00'` |
-| `model_version` | `VARCHAR(64)` | PK, FK → `model_registry` | 추론 모델 버전 | `'d0_unweighted_v1.0'` |
+| `model_version` | `VARCHAR(64)` | PK, FK → `model_registry` | 추론 모델 버전 | `'cooling_3h12h_v1.0'` |
 | `is_fresh` | `BOOLEAN` | NOT NULL | `window_age_minutes <= 30` 여부 | `TRUE` |
 | `window_age_minutes` | `DOUBLE PRECISION` | NULL | 마지막 식각 행 이후 경과(분) | `2.4` |
-| `p1_prob` | `DOUBLE PRECISION` | NULL | P1(6h) 냉각손실 예측 확률 `[0, 1]` | `0.4052` |
-| `p2_prob` | `DOUBLE PRECISION` | NULL | P2(24h) 냉각손실 예측 확률 `[0, 1]` | `0.5814` |
+| `p1_prob` | `DOUBLE PRECISION` | NULL | P1(3h) 냉각손실 예측 확률 `[0, 1]` | `0.4052` |
+| `p2_prob` | `DOUBLE PRECISION` | NULL | P2(12h) 냉각손실 예측 확률 `[0, 1]` | `0.5814` |
 | `p1_logit` | `DOUBLE PRECISION` | NULL | P1 앙상블 로짓 (SHAP 정합성 검증용) | `-0.3839` |
 | `p2_logit` | `DOUBLE PRECISION` | NULL | P2 앙상블 로짓 | `0.3285` |
 | `r2_triggered` | `BOOLEAN` | NOT NULL DEFAULT FALSE | 고압 규칙 `R2` (12h+ 정지 후 2h 내 재가동) | `FALSE` |
@@ -162,20 +163,20 @@
 - **인덱스**: `(tool_id, active_until DESC)`, `(ops_status, fired_ts DESC)`
 - **중요 구분**: 실시간 운영 상태(`ops_status`: `new`/`active`/`ack`/`resolved`/`expired`)와 사후 고장 매칭 채점 상태(`eval_match_status`: `new_alarm`/`covered_by_active`/`late`/`missed`/`false_alarm`)는 시점이 다르므로 별도 컬럼으로 분리한다.
 
-| 컬럼명 | 타입 | 제약 | 설명 | 실제 예시값 (`sample_alert_cards.json` 기반) |
+| 컬럼명 | 타입 | 제약 | 설명 | 예시값 |
 |---|---|---|---|---|
 | `alarm_id` | `BIGSERIAL` | PK | 고유 발령 ID | `10421` |
 | `tool_id` | `VARCHAR(16)` | NOT NULL, INDEX | 장비 ID | `'09M01'` |
-| `model_version` | `VARCHAR(64)` | NOT NULL, FK → `model_registry` | 모델 버전 | `'d0_unweighted_v1.0'` |
+| `model_version` | `VARCHAR(64)` | NOT NULL, FK → `model_registry` | 모델 버전 | `'cooling_3h12h_v1.0'` |
 | `fired_ts` | `TIMESTAMPTZ` | NOT NULL | 실제 경보 발령 시각 | `'2026-11-30T09:10:00+09:00'` |
 | `active_until` | `TIMESTAMPTZ` | NOT NULL | 12h active/쿨다운 만료 시각 (`fired_ts + 12h`; 고압 규칙은 규칙별 만료) | `'2026-11-30T21:10:00+09:00'` |
 | `alarm_domain` | `VARCHAR(24)` | NOT NULL, CHECK | `'cooling_loss'` / `'pressure_high_rule'` | `'cooling_loss'` |
 | `alarm_tier` | `VARCHAR(32)` | NOT NULL, CHECK | `'P1_new'`, `'P2_new'`, `'P1_escalation'`, `'PRESSURE_HIGH_R2'`, `'PRESSURE_HIGH_R4'` | `'P1_escalation'` |
 | `is_escalation` | `BOOLEAN` | NOT NULL DEFAULT FALSE | P2 쿨다운 중 P1 긴급 승격 여부 | `TRUE` |
 | `parent_alarm_id` | `BIGINT` | NULL, FK → `alarms(alarm_id)` | `P1_escalation` 시 기존 활성 P2 경보 ID 참조 | `10415` |
-| `alarm_prob` | `DOUBLE PRECISION` | NULL | 발령 모델 확률 (`P1_6h` 또는 `P2_24h`; 규칙 경보는 NULL) | `0.2087` |
-| `threshold_used` | `DOUBLE PRECISION` | NULL | 발령 시 적용된 임계값 (`0.180233` 또는 `0.273669`) | `0.180233` |
-| `shap_model_track` | `VARCHAR(32)` | NULL | 원인진단에 사용된 모델 트랙 (`'P1_6h'` / `'P2_24h'` / `NULL`) | `'P1_6h'` |
+| `alarm_prob` | `DOUBLE PRECISION` | NULL | 발령 모델 확률 (`P1_3h` 또는 `P2_12h`; 규칙 경보는 NULL) | `0.337287` |
+| `threshold_used` | `DOUBLE PRECISION` | NULL | 발령 시 적용된 임계값 (`0.081336` 또는 `0.127950`) | `0.081336` |
+| `shap_model_track` | `VARCHAR(32)` | NULL | 원인진단에 사용된 모델 트랙 (`'P1_3h'` / `'P2_12h'` / `NULL`) | `'P1_3h'` |
 | `base_logit` | `DOUBLE PRECISION` | NULL | 앙상블 기준 로짓 (`P1=-4.3006` 등) | `-4.3006` |
 | `history_abs_share_pct` | `DOUBLE PRECISION` | NULL | 발령 SHAP 중 고장이력 `\|SHAP\|` 비중(%) | `84.2` |
 | `sensor_abs_share_pct` | `DOUBLE PRECISION` | NULL | 발령 SHAP 중 10분 센서 `\|SHAP\|` 비중(%) | `15.8` |
@@ -184,8 +185,8 @@
 | `ack_by` / `ack_at` | `VARCHAR(64)` / `TIMESTAMPTZ` | NULL | 담당자 확인자·확인 시각 | `NULL` |
 | `eval_match_status` | `VARCHAR(24)` | NULL | 사후 배치 채점 결과: `'new_alarm'`, `'covered_by_active'`, `'late'`, `'false_alarm'` | `'new_alarm'` |
 | `matched_fault_id` | `BIGINT` | NULL, FK → `fault_events` | 사후 매칭된 실제 고장 ID | `NULL` |
-| `dispatch_fire_lead_hours` | `DOUBLE PRECISION` | NULL | 사후 검증: 실제 발령 시점 기준 선행시간(h) | `21.23` |
-| `lead_hours_effective` | `DOUBLE PRECISION` | NULL | 사후 검증: 24h 내 유효 커버 선행시간(h) | `21.23` |
+| `dispatch_fire_lead_hours` | `DOUBLE PRECISION` | NULL | 사후 검증: 실제 발령 시점 기준 선행시간(h) | `23.6756` |
+| `lead_hours_effective` | `DOUBLE PRECISION` | NULL | 사후 검증: 12h 예측 구간 내 유효 커버 선행시간(h) | `11.8422` |
 
 > **Stage 2 제외 명시**: `alarms` 테이블에는 `stage2_leak_prob` / `predicted_subtype` 컬럼을 두지 않는다(비활성 확정).
 
@@ -222,10 +223,10 @@
 | 컬럼명 | 타입 | 제약 | 설명 | 실제 예시값 |
 |---|---|---|---|---|
 | `metric_id` | `BIGSERIAL` | PK | 고유 ID | `1` |
-| `model_version` | `VARCHAR(64)` | NOT NULL, FK → `model_registry` | 평가 대상 모델 버전 | `'d0_unweighted_v1.0'` |
+| `model_version` | `VARCHAR(64)` | NOT NULL, FK → `model_registry` | 평가 대상 모델 버전 | `'cooling_3h12h_v1.0'` |
 | `eval_suite` | `VARCHAR(32)` | NOT NULL | `'final_test_70_100'`, `'operating_point_sweep'`, `'pressure_high_rules'`, `'stage2_reference_only'` | `'operating_point_sweep'` |
 | `subset` | `VARCHAR(24)` | NOT NULL | `'all_20_tools'` / `'excl_03M02'` | `'all_20_tools'` |
-| `track_or_rule` | `VARCHAR(48)` | NOT NULL | `'P1_OR_P2'`, `'P2_24h'`, `'P1_6h'`, `'R2'`, `'R4'` | `'P1_OR_P2'` |
+| `track_or_rule` | `VARCHAR(48)` | NOT NULL | `'P1_OR_P2'`, `'P2_12h'`, `'P1_3h'`, `'R2'`, `'R4'` | `'P1_OR_P2'` |
 | `operating_point` | `VARCHAR(32)` | NOT NULL | 보정 FA 목표 또는 규칙명 (`'FA_0.5'`~`'FA_4.0'`, `'default'`) | `'FA_1.5'` |
 | `scenario_tag` | `VARCHAR(64)` | NULL | 시나리오 권장 태그 (운영점 스윕) | `'현재(1.5), R=10최적, C(<=4/d)'` |
 | `metric_name` | `VARCHAR(48)` | NOT NULL | 지표명 (`obs_cov`, `cons_cov`, `onset_cov`, `precision`, `f2_obs`, `pr_auc`, `brier`, `fa_wk`, `dispatches_per_day`, `sav_cons_R10` 등) | `'f2_obs'` |
@@ -265,7 +266,7 @@
 | 컬럼명 | 타입 | 제약 | 설명 | 예시값 |
 |---|---|---|---|---|
 | `tool_id` | `VARCHAR(16)` | PK | 장비 ID | `'09M01'` |
-| `model_version` | `VARCHAR(64)` | PK, FK → `model_registry` | 모델 버전 | `'d0_unweighted_v1.0'` |
+| `model_version` | `VARCHAR(64)` | PK, FK → `model_registry` | 모델 버전 | `'cooling_3h12h_v1.0'` |
 | `last_checkpoint_ts` | `TIMESTAMPTZ` | NULL | 직전 평가 체크포인트 시각 (연속성 `<= 15분` 검증용) | `'2026-11-30T09:00:00+09:00'` |
 | `p1_consec_count` | `SMALLINT` | NOT NULL DEFAULT 0 | P1 연속 `fresh & prob >= thr_p1` 횟수 (`>= 2` 시 디바운스 통과) | `1` |
 | `p2_consec_count` | `SMALLINT` | NOT NULL DEFAULT 0 | P2 연속 `fresh & prob >= thr_p2` 횟수 (`>= 2` 시 디바운스 통과) | `2` |
@@ -298,8 +299,8 @@
   │     - 재시작 워밍업 가드: 24h 센서 이력 미복원 시(warmup_ready=FALSE) 예측만 기록하고 발령·상태 전이 차단
   │
   ├─ 3) 18개 네이티브 모델 앙상블 추론 (model.py — 3폴드 입력 필수)
-  │     - P1(6h): 3패밀리×3폴드(9모델) 추론 -> fold 가중평균(0.25/0.35/0.40) -> logit -> fam 가중평균 -> sigmoid
-  │     - P2(24h): 동일 식 적용 (★ XGBoost는 반드시 저장된 best_iteration 기준 iteration_range=(0, bi+1) 적용!)
+  │     - P1(3h): 3패밀리×3폴드(9모델) 추론 -> fold 가중평균(0.25/0.35/0.40) -> logit -> fam 가중평균 -> sigmoid
+  │     - P2(12h): 동일 식 적용 (★ XGBoost는 반드시 저장된 best_iteration 기준 iteration_range=(0, bi+1) 적용!)
   │     - predictions UPSERT (PK: tool_id, checkpoint_ts, model_version; checkpoint_ts = phm_ts(checkpoint_sec))
   │
   ├─ 4) P1/P2 통합 디바운스 · 쿨다운 · 승격 상태머신 (alarm.py, alarm_state 행 잠금 SELECT ... FOR UPDATE)
@@ -326,8 +327,8 @@
   │     - alarm_state UPDATE (last_checkpoint_ts = t 등)
   │
   └─ 5) 발령 발생 시 온디맨드 근사 앙상블 TreeSHAP 산출 -> alarm_causes INSERT
-        - P1_new / P1_escalation -> P1(6h) 9모델 TreeSHAP 합산
-        - P2_new -> P2(24h) 9모델 TreeSHAP 합산
+        - P1_new / P1_escalation -> P1(3h) 9모델 TreeSHAP 합산
+        - P2_new -> P2(12h) 9모델 TreeSHAP 합산
         - (고압 R2/R4 규칙 발령은 규칙 근거 텍스트 기록, TreeSHAP 미적용)
         - 트랜잭션 COMMIT -> 대시보드/알림 채널(Webhook/UI) 푸시
 ```
@@ -348,13 +349,11 @@
 
 | 현재 파일 경로 | 대상 DB 테이블 / 용도 | 상태 |
 |---|---|---|
-| `outputs/final_system/models/final_ensemble_manifest.json` | `model_registry` (피처 18개 순서, 임계값, fam/fold 가중치, locked_trees, fingerprint) | **즉시 적재 가능** |
-| `outputs/final_system/models/*.{txt,json,cbm}` (18개 모델) | 모델 아티팩트 스토리지 (`model_registry.artifact_uri`) | **즉시 배포 가능** *(단, XGB `iteration_range` 주의)* |
-| `outputs/final_system/feature_subsystem_mapping_18.csv` | `feature_subsystem_mapping` (18피처→6부위→권장조치 1:1 매핑) | **즉시 적재 가능** |
-| `outputs/final_system/final_alarm_burden.csv` + `final_bootstrap_ci.csv` + `pressure_high_rules.csv` | `evaluation_metrics` (최종 테스트 성능·95% CI·고압 R2/R4 실적) | **즉시 적재 가능** |
-| `outputs/operating_points/operating_point_sweep.csv` + `scenario_recommendations.csv` + `operating_point_bootstrap_ci.csv` | `evaluation_metrics` (FA 0.5~4.0 운영점 스윕·비용절감·시나리오 A/B/C 권장) | **즉시 적재 가능** |
-| `outputs/final_system/sample_alert_cards.json` | UI/백엔드 알람 카드 계약 예시 (5건) | **즉시 참조 가능** |
-| `outputs/final_system/final_event_classification.csv` | 오프라인 테스트(70~100%) 사건 4분류 백필 데이터 (대시보드 데모용) | **즉시 적재 가능** |
+| `outputs/models/final_ensemble_manifest.json` | `model_registry` (피처 18개 순서, 임계값, fam/fold 가중치, locked_trees, fingerprint) | **즉시 적재 가능** |
+| `outputs/models/*.{txt,json,cbm}` (18개 모델) | 모델 아티팩트 스토리지 (`model_registry.artifact_uri`) | **즉시 배포 가능** *(단, XGB `iteration_range` 주의)* |
+| `outputs/models/feature_subsystem_mapping_18.csv` | `feature_subsystem_mapping` (18피처→6부위→권장조치 1:1 매핑) | **즉시 적재 가능** |
+| `outputs/eval.json` (`02_evaluate.py --with-ci --out-json`) | 최종 테스트 성능·사건 4분류·장비 클러스터 95% CI (트랙 × 20대/19대) | **즉시 참조 가능** |
+| `outputs/db_export/*.csv` (`04_export_for_db.py`) | `predictions`·`alarms`·`alarm_causes`·`alarm_state` 백필 (릴리스 `data/` 로 묶어 적재) | **즉시 적재 가능** |
 
 ### 4-2. 패키징 구현 완료 현황 (`ml/scripts/`) 및 운영 잔여 과제
 
@@ -363,7 +362,7 @@
 | **P0** | **폴드별 3전처리기 적합 상태 JSON 직렬화** | **구현 완료** | `ml/scripts/features.py` (`FeaturePreprocessor.save_json/load_json`). 폴드별 `0.40/0.475/0.55` 3개 전처리기 강제(단일 복제 fallback 제거), `pytest` 3폴드 JSON 왕복 일치(`<1e-5`) 검증. |
 | **P0** | **독립 네이티브 모델 로더 & XGB `iteration_range`** | **구현 완료** | `ml/scripts/model.py` (`D0EnsembleModel.load`), `01_train.py`, `03_predict.py`. 18개 네이티브 모델 로드 시 XGB `iteration_range=(0, bi+1)` 및 3폴드 입력 강제, 기준 산출물 대비 `<= 2.98e-08` 일치. |
 | **P0** | **실시간 10분 스트리밍 워커 (`ToolStreamState`)** | **구현 완료** | `ml/scripts/streaming.py` (`StreamingWorker`). 3폴드 D0 18피처 증분 계산, `t<=last_checkpoint_ts` 멱등 `skip`, 재시작 24h 워밍업 미충족 시 발령 차단(`require_warmup`/`warmup_window_start_ts`), 전역 `bigint` `alarm_id` 시퀀스 주입 지원. |
-| **P1** | **프로덕션 근사 앙상블 TreeSHAP 서비스** | **구현 완료** | `ml/scripts/explain.py` (`EnsembleTreeSHAPExplainer`, `to_alarm_causes_records`). 3폴드 네이티브 모델 직접 계산, `sample_alert_cards.json` 5건 전수 일치. |
+| **P1** | **프로덕션 근사 앙상블 TreeSHAP 서비스** | **구현 완료** | `ml/scripts/explain.py` (`EnsembleTreeSHAPExplainer`, `to_alarm_causes_records`). 3폴드 네이티브 모델 직접 계산. |
 | **P1** | **운영 상태머신 · R2/R4 · 테스트 DB 백필 익스포터** | **구현 완료** | `ml/scripts/alarm.py` (`AlarmState` JSON 직렬화·되감기 금지·`parent_alarm_id`), `ml/scripts/04_export_for_db.py` — 70~100% 테스트 구간 CSV 4종(`predictions.csv` 377,421행, `alarms.csv` 431행, `alarm_causes.csv` 7,758행, `alarm_state_final.csv` 20행) 출력 및 `001_schema.sql` CHECK 전수 통과. |
 | **P2** | **운영 DB 적재 파이프라인 · 드리프트 감시** | **운영 잔여** | 실제 DB 서버에 `04_export_for_db.py` 출력 적재 및 실시간 스트리밍 DB 어댑터(`SELECT ... FOR UPDATE`, `nextval('alarms_alarm_id_seq')`) 연결, 주간 FA/wk·피처 결측률 모니터링, `maintenance_feedback` 재학습 환류. |
 
