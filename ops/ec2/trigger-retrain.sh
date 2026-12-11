@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# EC2 cron 에서 GitHub Actions "Retrain (scheduled)" 를 실행 요청한다 (workflow_dispatch, ref=develop).
+# EC2 cron 에서 GitHub Actions "Retrain (scheduled)" 를 실행 요청한다 (workflow_dispatch, ref=main).
 # 학습은 GitHub 러너가 하고, EC2 는 정해진 시각에 API 만 호출한다 (GitHub schedule 은 시각 보장이 없어서).
 #
 # 준비: Fine-grained token (저장소 wafers-core 만, 권한 Actions: Read and write) 을
@@ -15,7 +15,7 @@ set -uo pipefail
 
 REPO="posco-knda-da3-wafers/wafers-core"
 WORKFLOW="retrain.yml"
-REF="develop"
+REF="main"
 TOKEN_FILE="${HOME}/.config/wafers/retrain-token"
 LOG="${HOME}/wafers-retrain-trigger.log"
 

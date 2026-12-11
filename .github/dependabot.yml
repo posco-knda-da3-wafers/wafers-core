@@ -1,11 +1,11 @@
 # GitHub Actions 버전 갱신 PR 자동 생성.
 # 워크플로의 외부 action 은 커밋 SHA 로 고정돼 있어(태그 바꿔치기 공급망 공격 방지) 자동으로 새 코드가 들어오지 않는다.
-# Dependabot 이 새 릴리스를 찾으면 SHA·버전 주석을 바꾸는 PR 을 develop 으로 올린다 → 변경 내용 확인 후 병합.
+# Dependabot 이 새 릴리스를 찾으면 SHA·버전 주석을 바꾸는 PR 을 main 으로 올린다 → 변경 내용 확인 후 병합.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    target-branch: develop
+    target-branch: main
     schedule:
       interval: monthly
     groups:

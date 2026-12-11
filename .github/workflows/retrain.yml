@@ -4,7 +4,7 @@
 # 모든 사이클이 끝나면 데이터를 받지 않고 "할 일 없음"으로 끝난다 (처음부터: mlops-state 릴리스 삭제).
 # 준비: Release mlops-data-v1(원천 데이터, retrain_next.py upload-data) + model-<기준 버전>(publish_release.py) 이 있어야 함.
 # 주기 실행: EC2 cron(ops/ec2/trigger-retrain.sh)이 매월 1일 00:00 KST 에 GitHub API 로 이 워크플로를
-#   workflow_dispatch(ref=develop) 요청한다. GitHub schedule 은 시각 보장이 없고 실제로 실행되지 않아 쓰지 않는다.
+#   workflow_dispatch(ref=main) 요청한다. GitHub schedule 은 시각 보장이 없고 실제로 실행되지 않아 쓰지 않는다.
 #   (schedule 을 함께 두면 같은 날 두 번 실행되어 한 달에 사이클 2개가 진행되므로 실행 경로는 EC2 cron 하나)
 # Actions 탭 Run workflow 로 수동 실행도 가능하다.
 name: Retrain (scheduled)
