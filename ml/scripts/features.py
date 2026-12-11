@@ -682,7 +682,7 @@ def load_or_build_fold_frames(
         if not p_json.exists():
             raise FileNotFoundError(
                 f"폴드 전처리기 JSON이 없습니다: {p_json}\n"
-                "wafers_model_v1.zip을 outputs/models/ 에 압축 해제했는지 확인하세요."
+                "01_train.py 로 학습했거나 모델 묶음(model-cooling_3h12h_v1.0 릴리스의 bundle/)을 outputs/models/ 에 두었는지 확인하세요."
             )
         preps[rf] = FeaturePreprocessor.load_json(p_json)
 

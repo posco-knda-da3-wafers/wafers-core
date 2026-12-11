@@ -9,7 +9,7 @@
 - `--with-ci` 옵션을 붙이면 장비 클러스터 부트스트랩 95% 신뢰구간(B=2,000)도 함께 계산합니다.
 
 [실행 전 준비]
-- `outputs/models_3h12h/`: 학습 완료 모델 18개 + `preprocessors/` JSON 3개. 구형 모델은 `--models-dir outputs/models`로 읽습니다.
+- `outputs/models/`: 학습 완료 모델 18개 + `preprocessors/` JSON 3개.
 - `outputs/fold_cache/`의 `ref_{0.400,0.475,0.550}.parquet` (없으면 `ml/data/interim/`에서 자동 계산 후 캐시 저장)
 
 [실행 방법] (저장소 루트 `wafers-core/`에서 실행)

@@ -95,10 +95,10 @@ DB 는 빈 테이블로 뜹니다. 예측·경보는 `outputs/releases/<버전>/
 
 ```powershell
 # 기준 버전(3시간·12시간) 릴리스 만들기 (한 번만, 약 6분)
-python ml/scripts/01_train.py --save-fold-cache-dir outputs/fold_cache_3h12h --evaluate
-python ml/scripts/02_evaluate.py --fold-cache-dir outputs/fold_cache_3h12h --with-ci --out-json outputs/eval_3h12h.json
-python ml/scripts/04_export_for_db.py --fold-cache-dir outputs/fold_cache_3h12h --out-dir outputs/db_export_3h12h
-python ml/scripts/package_release.py --version cooling_3h12h_v1.0 --bundle outputs/models_3h12h --export outputs/db_export_3h12h --available-from 0.70 --status active --deploy-from-first-prediction
+python ml/scripts/01_train.py --save-fold-cache-dir outputs/fold_cache --evaluate
+python ml/scripts/02_evaluate.py --fold-cache-dir outputs/fold_cache --with-ci --out-json outputs/eval.json
+python ml/scripts/04_export_for_db.py --fold-cache-dir outputs/fold_cache --out-dir outputs/db_export
+python ml/scripts/package_release.py --version cooling_3h12h_v1.0 --bundle outputs/models --export outputs/db_export --available-from 0.70 --status active --deploy-from-first-prediction
 
 # 적재 (DB 가 비어 있을 때만 적재, 배포와 같은 명령)
 docker compose exec -T api python -m app.jobs.load_release --all /app/releases --if-empty --wait-db 120
