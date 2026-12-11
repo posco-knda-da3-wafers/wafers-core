@@ -1,7 +1,7 @@
 """
 model.py
 ========
-최종 D0 (18피처 + 무가중) 3-GBDT(LightGBM/XGBoost/CatBoost) × 3폴드 로짓 가중 앙상블의
+최종 모델 (18피처 + 무가중) 3-GBDT(LightGBM/XGBoost/CatBoost) × 3폴드 로짓 가중 앙상블의
 학습, 네이티브 포맷 저장/로드 및 추론 모듈.
 
 핵심 안전장치:
@@ -161,7 +161,7 @@ def fit_gbdt_unweighted(
     fixed_trees: int | None = None,
 ):
     """
-    최종 확정 학습기 (D0 18피처, 불균형처리 none — 학습·ES 검증 모두 sample_weight=1 무가중 통일).
+    최종 확정 학습기 (최종 18피처, 불균형처리 none — 학습·ES 검증 모두 sample_weight=1 무가중 통일).
     """
     fcols = list(feature_columns)
     tr_h = tr_df[hours_col].fillna(NO_FUTURE_FAULT_HOURS).to_numpy(dtype=np.float64)

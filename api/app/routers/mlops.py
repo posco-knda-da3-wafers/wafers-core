@@ -187,7 +187,7 @@ def ops_kpi(
     replay_minutes: int | None = Query(None, ge=0, description="재생 시작점에서 지난 분. 생략하면 최신 시점"),
     db: Session = Depends(get_db),
 ):
-    """재생 시각에 활성인 버전의 판정 지표 + 최근 24시간 표시 예측의 신선도."""
+    """재생 시각에 활성인 버전의 판정 지표 + 최근 24시간 표시 예측의 최근 식각 기록 비율."""
     as_of = as_of_or_none(db, replay_minutes)
     if as_of is None:
         raise HTTPException(503, "predictions 데이터가 없습니다")
@@ -208,7 +208,7 @@ def ops_kpi(
             "trigger_status": status if status in TRIGGER_STATUSES else None,
             "window_end": window_end, "window_end_sec": as_of,
             "source": "live", "snapshot_kind": "db_replay", "metrics_model_version": version,
-            "note": "FA 는 활성 버전의 판정 평가 구간 지표, 신선도는 재생 시각 직전 24시간 표시 예측 기준"}
+            "note": "FA 는 활성 버전의 판정 평가 구간 지표, 최근 식각 기록 비율은 재생 시각 직전 24시간 표시 예측 기준"}
 
 
 @router.post("/models/{version}/activate")

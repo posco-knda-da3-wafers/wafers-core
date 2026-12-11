@@ -1,9 +1,9 @@
 """
 features.py
 ===========
-최종 확정 D0 18피처 전용 산출 모듈 (이력 8 + 10분 센서/PM 10).
+최종 확정 18피처 전용 산출 모듈 (이력 8 + 10분 센서/PM 10).
 236피처·4초 HF·FLOWCOOL_RESIDUAL 회귀·미사용 7센서 코드는 일절 포함하지 않고,
-오직 D0 18피처와 운영 필수 메타(window_age_minutes, R2/R4용 last_gap_hours·hours_since_restart)만
+오직 최종 18피처와 운영 필수 메타(window_age_minutes, R2/R4용 last_gap_hours·hours_since_restart)만
 최소 비용으로 정확하게 계산한다.
 
 P0 핵심 구현:
@@ -96,7 +96,7 @@ def leakfree_reference_mask(
 
 @dataclass
 class ToolNormStats:
-    """단일 장비의 5개 D0 물리센서 계층 강건 정규화 기준 및 PM 기준선."""
+    """단일 장비의 5개 입력 물리센서 계층 강건 정규화 기준 및 PM 기준선."""
 
     tool_id: str
     ref_end_time: float
@@ -138,7 +138,7 @@ class ToolNormStats:
 
 class FeaturePreprocessor:
     """
-    D0 5개 물리센서 계층 강건 정규화기의 fit/transform 및 JSON 저장/로드 클래스.
+    입력 물리센서 5개 계층 강건 정규화기의 fit/transform 및 JSON 저장/로드 클래스.
     각 폴드(ref<=0.40 / 0.475 / 0.55) 또는 배포 고정 기준을 JSON 파일 1개로 영속화한다.
     """
 
@@ -282,7 +282,7 @@ class FeaturePreprocessor:
         return pm_info
 
     def normalize_etching(self, tool_id: str, etching_df: pd.DataFrame) -> np.ndarray:
-        """저장된 계층 기준을 적용해 식각 행의 5개 D0 센서를 비클리핑 z-점수로 변환한다."""
+        """저장된 계층 기준을 적용해 식각 행의 5개 입력 센서를 비클리핑 z-점수로 변환한다."""
         if tool_id not in self.tool_stats:
             raise KeyError(f"정규화 기준이 적합되지 않은 장비: {tool_id}")
         st = self.tool_stats[tool_id]
@@ -348,7 +348,7 @@ class FeaturePreprocessor:
 
 
 # ---------------------------------------------------------------------------
-# 2. D0 18피처 전용 저수준 집계 함수 (필요 연산만 최소 구현)
+# 2. 최종 18피처 전용 저수준 집계 함수 (필요 연산만 최소 구현)
 # ---------------------------------------------------------------------------
 def _prefix_sums(values: np.ndarray, power: int = 1) -> np.ndarray:
     arr = values if power == 1 else values * values
@@ -430,7 +430,7 @@ def detect_counter_resets(tool_df: pd.DataFrame) -> dict[str, np.ndarray]:
 
 
 # ---------------------------------------------------------------------------
-# 3. D0 18피처 통합 생성 (배치/폴드별 추론·학습 공용)
+# 3. 최종 18피처 통합 생성 (배치/폴드별 추론·학습 공용)
 # ---------------------------------------------------------------------------
 def compute_d0_features_for_tool(
     tool_id: str,
@@ -441,7 +441,7 @@ def compute_d0_features_for_tool(
     include_labels: bool = False,
 ) -> pd.DataFrame:
     """
-    단일 장비의 원천 4초 텔레메트리와 병합 고장 사건에서 최종 D0 18피처만 정확히 산출한다.
+    단일 장비의 원천 4초 텔레메트리와 병합 고장 사건에서 최종 18피처만 정확히 산출한다.
     운영에 필요한 메타(window_age_minutes, 고압 R2/R4용 last_gap_hours·hours_since_restart)를 함께 반환한다.
     """
     row_times = tool_df[TIME_COLUMN].to_numpy(dtype=np.float64)
@@ -457,7 +457,7 @@ def compute_d0_features_for_tool(
     cp_times = np.asarray(cp_times, dtype=np.float64)
     n_cp = len(cp_times)
 
-    # --- A. 5개 D0 물리센서 정규화 및 6개 센서 통계 피처 ---
+    # --- A. 5개 입력 물리센서 정규화 및 6개 센서 통계 피처 ---
     norm = preprocessor.normalize_etching(tool_id, etching_df)
     ch_names = preprocessor.tool_stats[tool_id].channels
     ch_idx = {c: i for i, c in enumerate(ch_names)}
