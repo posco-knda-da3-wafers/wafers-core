@@ -8,7 +8,7 @@
   각 경보마다 어떤 설비 부위·피처가 위험을 높였는지 근사 TreeSHAP 원인 진단을 함께 저장합니다.
 
 [실행 전 준비]
-- `outputs/models_3h12h/`: 모델 18개 + `preprocessors/` JSON 3개. 구형 모델은 `--models-dir outputs/models`로 읽습니다.
+- `outputs/models/`: 모델 18개 + `preprocessors/` JSON 3개.
 - 입력 데이터는 아래 **방법 1 또는 방법 2 중 하나**만 준비하면 됩니다. (※ 순서대로 실행하는 것이 아니라 선택입니다!)
 - 주의: 인자 없이 `python ml/scripts/03_predict.py`만 실행하면 필수 경로(`--out-dir`, 입력 경로) 누락 에러가 납니다.
 
@@ -29,7 +29,7 @@
      *(발령이 0건이거나 `--no-shap` 옵션을 주면 생성되지 않습니다.)*
 
 [다음 단계]
-- PostgreSQL DB에 적재할 CSV 4종이 필요하면 `python ml/scripts/04_export_for_db.py --out-dir outputs/db_export_3h12h` 실행.
+- PostgreSQL DB에 적재할 CSV 4종이 필요하면 `python ml/scripts/04_export_for_db.py --out-dir outputs/db_export` 실행.
 - 전체 산출물과 컬럼 설명은 `outputs/README.md`를 참고하세요.
 """
 from __future__ import annotations

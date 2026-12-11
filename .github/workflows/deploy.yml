@@ -5,7 +5,6 @@
 # ※ .env 와 outputs/releases/(모델 버전 릴리스, load-model.yml 이 채움)는 git 에 없으므로 EC2 에 있어야 함 (git reset 으로 지워지지 않음)
 #   init SQL 은 빈 테이블만 만들고, DB 가 비어 있으면 배포 직후 outputs/releases 의 모든 릴리스를 부모 먼저 순서로 다시 적재한다.
 #   수동 전환 이력(model_deployments source=manual)은 재초기화하면 사라지므로 필요하면 백업에서 복구한다.
-#   [과도기] 이전 코드로 롤백하면 init SQL 이 outputs/db_export·outputs/models 시드를 읽으므로, 5단계 안정화 전까지 EC2 에서 지우지 않는다.
 name: Deploy
 # Actions 목록에서 머지 배포/수동 실행과 배포 커밋이 바로 보이도록 표시
 run-name: "Deploy ${{ github.ref_name }} (${{ github.event_name == 'workflow_dispatch' && '수동 실행' || '머지' }}) @ ${{ github.sha }}"

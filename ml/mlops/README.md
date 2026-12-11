@@ -41,7 +41,7 @@ python ml/scripts/publish_release.py --version cooling_3h12h_v1.1               
 ## 주기 자동 재학습 (`.github/workflows/retrain.yml`, `ml/scripts/retrain_next.py`)
 사람이 실행하지 않아도 정해진 주기마다 **다음 사이클 하나**를 러너에서 재학습하고 EC2 DB 에 적재한다.
 ```
-매월 1일 00:00 KST (schedule) 또는 Actions 탭 수동 실행
+매월 1일 00:00 KST (EC2 cron → GitHub API workflow_dispatch, ops/ec2/trigger-retrain.sh) 또는 Actions 탭 수동 실행
  → [러너] mlops-state 받기 → (남은 사이클 있으면) 기준 릴리스·원천 데이터 받기
  → run_cycles --max-cycles 1: 재학습 → 그림자 평가 → 게이트 판정 → 릴리스
  → mlops-state 저장 → model-<버전> 업로드 → [load-model.yml] EC2 적재(시험 적재 → 실제 적재)
@@ -62,7 +62,7 @@ python ml/scripts/publish_release.py --version cooling_3h12h_v1.1               
 ## 재학습 사이클 규칙 (`ml/mlops/cycles.py`)
 - 경계는 설정값(`CYCLE_BOUNDARIES` / `--boundaries`). 사이클 k: `b[k]` 에서 재학습, `[b[k], b[k+1])` 그림자 평가, `b[k+1]` 에서 판정.
 - 누수 방지: 학습 폴드 끝 `T-.20, T-.125, T-.05`, 전처리 통계도 폴드 끝 72시간 전까지, 임계값 보정 `[T-.05, T)`, 그림자 평가는 `T_next` 까지만 읽음, 평가 끝 48시간(라벨 성숙)은 제외. 트리 수·가중치는 기준 모델 고정(탐색 없음).
-- 오경보 예산은 **기준 번들의 보정 목표** = 처음 학습의 운영점. 운영 기준 `cooling_3h12h_v1.0` 은 config 운영점 FA_2.0 → manifest `thresholds.cal_fa_wk_p2 = 2.0` → **승격 상한·후보 임계값 보정 상한 모두 2.0/주**. 후보 manifest 에도 같은 목표를 물려줘 승격 후 다음 기준이 돼도 유지된다. (구형 6h24h `d0_unweighted` 는 키 이름 `thr_p2_cal_1p5_fa_wk` 로 1.5/주)
+- 오경보 예산은 **기준 번들의 보정 목표** = 처음 학습의 운영점. 운영 기준 `cooling_3h12h_v1.0` 은 config 운영점 FA_2.0 → manifest `thresholds.cal_fa_wk_p2 = 2.0` → **승격 상한·후보 임계값 보정 상한 모두 2.0/주**. 후보 manifest 에도 같은 목표를 물려줘 승격 후 다음 기준이 돼도 유지된다.
 - 판정 → 릴리스 상태: 중간 사이클 승격 = `active` + 다음 경계부터 설비별 교대 기록, 마지막 사이클 승격 = `approved`, 그 외 `rejected`.
 - 같은 `--work-dir` 로 다시 실행하면 끝난 사이클은 건너뛴다. `--max-cycles 1` 이면 다음 사이클 하나만 돌린다(주기 재학습).
 
@@ -104,16 +104,8 @@ python ml/scripts/publish_release.py --version cooling_3h12h_v1.1               
 - 19대(03M02 제외)도 같은 방향: v1.1 재현율 45.5% 동일·F2 0.347 → 0.350·FA 1.87 → 1.65 / v1.2 재현율 58.5% → 63.4%·F2 0.519 → 0.524.
 - 개선 폭이 작다(F2 +0.001~0.006). "퇴행 없이 오경보 예산 안"이라는 게이트 조건을 근소하게 충족한 승격이다.
 - v1.1 평가 구간에서 기존 v1.0 의 FA(2.12)가 예산을 넘었다. 게이트는 후보에만 예산을 적용한다.
-- 로컬(Windows) 실측. 러너(Linux)는 부동소수 차이로 지표가 소수 둘째 자리에서 달라질 수 있다(6h24h 실측 때 FA 0.99 ↔ 0.955).
-
-### 이전 기준 `d0_unweighted_v1.0` (6h·24h, 예산 1.5/주) — 참고
-| 버전 | 학습 T | 평가 구간 | 재현율 | F2 | FA/주 | 판정 |
-|---|---|---|---|---|---|---|
-| `d0_unweighted_v1.1` | .80 | .80~.90 | 0.635 → 0.577 | 0.556 → 0.538 | 1.45 → 0.99 | rejected |
-| `d0_unweighted_v1.2` | .90 | .90~1.0 | 0.619 → 0.643 | 0.589 → 0.563 | 0.48 → 0.78 | rejected |
-
-- 대리 시뮬레이션(재학습 시점 .75~.95 조합 31개)에서도 승격 0회였다.
-- 한계(두 기준 공통): 18피처·트리 수 설계 때 70~100% 결과를 본 상태라 기준 모델이 재생 평가에서 유리하다.
+- 로컬(Windows) 실측. 러너(Linux)는 부동소수 차이로 지표가 소수 둘째 자리에서 달라질 수 있다.
+- 한계: 18피처·트리 수 설계 때 70~100% 결과를 본 상태라 기준 모델이 재생 평가에서 유리하다.
 
 ## 폴더와 파일
 | 위치 | 역할 |

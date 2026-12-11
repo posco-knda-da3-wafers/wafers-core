@@ -209,13 +209,15 @@ def read_release(root: Path) -> dict:
 
 
 def thresholds_from_manifest(manifest: dict) -> dict:
-    """3h12h(thr_p1, horizons_hours)와 구형 6h24h(*_cal_* 키) manifest 를 모두 지원한다."""
+    """3h12h manifest(horizons_hours, thresholds.thr_p1·thr_p2)에서 models 행 값을 꺼낸다."""
     thr = manifest.get("thresholds") or {}
-    horizons = manifest.get("horizons_hours") or [6, 24]
+    horizons = manifest.get("horizons_hours")
+    if not horizons or len(horizons) != 2:
+        raise ReleaseError(f"manifest 에 horizons_hours 가 없습니다 (3h12h 이후 모델만 지원): {horizons}")
     values = {
         "p1_hours": int(horizons[0]), "p2_hours": int(horizons[1]),
-        "thr_p1": thr.get("thr_p1", thr.get("thr_p1_cal_0p8_fa_wk")),
-        "thr_p2": thr.get("thr_p2", thr.get("thr_p2_cal_1p5_fa_wk")),
+        "thr_p1": thr.get("thr_p1"),
+        "thr_p2": thr.get("thr_p2"),
         "debounce_steps": thr.get("debounce_steps"), "cooldown_hours": thr.get("cooldown_hours"),
         "config_fingerprint": manifest.get("config_fingerprint") or manifest.get("source_fingerprint"),
         "model_name": manifest.get("model_name"),

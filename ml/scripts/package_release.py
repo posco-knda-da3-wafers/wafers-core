@@ -1,13 +1,9 @@
 """모델 묶음 + DB 적재용 CSV 를 릴리스 폴더(outputs/releases/<버전>/)로 묶는다.
 
 [실행 예] (저장소 루트 wafers-core/ 에서)
-  # 기존 6h24h 모델을 기준 버전으로 (설비별 첫 예측부터 활성)
-  python ml/scripts/package_release.py --version d0_unweighted_v1.0 --bundle outputs/models \
+  # 기준 버전 (04_export_for_db.py --out-dir outputs/db_export 로 CSV 를 먼저 만든 뒤, 설비별 첫 예측부터 활성)
+  python ml/scripts/package_release.py --version cooling_3h12h_v1.0 --bundle outputs/models \
       --export outputs/db_export --available-from 0.70 --status active --deploy-from-first-prediction
-
-  # 3h12h 모델 (04_export_for_db.py --out-dir outputs/db_export_3h12h 로 CSV 를 먼저 만든 뒤)
-  python ml/scripts/package_release.py --version cooling_3h12h_v1.0 --bundle outputs/models_3h12h \
-      --export outputs/db_export_3h12h --available-from 0.70 --status active --deploy-from-first-prediction
 
 [다음 단계]
   로컬 DB 에 적재: docker compose exec -T api python -m app.jobs.load_release /app/releases/<버전>

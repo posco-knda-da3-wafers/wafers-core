@@ -37,18 +37,16 @@ def operational_checkpoints(raw, events, cut):
 
 
 def public_config(manifest, preprocessor_names):
-    """구형 등록 정보의 지문을 유지하면서 새 모델의 예측 구간도 설정에 담는다."""
-    windows = manifest.get("horizons_hours", [3, 12] if "p1_3h" in manifest.get("model_files", {}) else [6, 24])
+    """지문 계산용 공개 설정. 예측 구간(horizons_hours)도 설정에 담는다."""
+    windows = list(manifest["horizons_hours"])
     thresholds = manifest["thresholds"]
     config = {"model_name": "cooling_early_warning", "features": manifest["features"], "fold_weights": manifest["fold_weights"],
               "family_weights": {str(w): manifest[f"fam_weights_p{i}_{w}h"] for i, w in enumerate(windows, 1)},
               "locked_trees": {str(w): manifest[f"locked_trees_p{i}_{w}h"] for i, w in enumerate(windows, 1)},
-              "thresholds": [thresholds.get("thr_p1", thresholds.get("thr_p1_cal_0p8_fa_wk")),
-                             thresholds.get("thr_p2", thresholds.get("thr_p2_cal_1p5_fa_wk"))],
+              "thresholds": [thresholds["thr_p1"], thresholds["thr_p2"]],
               "preprocessors": preprocessor_names, "split_spec": manifest.get("rolling_split", {"fold_train_end": [.40, .475, .55], "calibration": [.55, .70]}),
-              "alarm": {"debounce_steps": 2, "cooldown_hours": 12, "escalation": True}, "schema_version": 1}
-    if windows != [6, 24]:
-        config["horizons_hours"] = windows
+              "alarm": {"debounce_steps": 2, "cooldown_hours": 12, "escalation": True}, "schema_version": 1,
+              "horizons_hours": windows}
     return config
 
 
@@ -255,9 +253,9 @@ def set_thresholds(bundle, thresholds):
     manifest = store.read_json("final_ensemble_manifest.json")
     manifest["model_name"] = "cooling_early_warning"
     manifest["thresholds"]["thr_p1"] = float(thresholds[0])
-    manifest["thresholds"]["thr_p1_cal_0p8_fa_wk"] = float(thresholds[0])
     manifest["thresholds"]["thr_p2"] = float(thresholds[1])
-    manifest["thresholds"]["thr_p2_cal_1p5_fa_wk"] = float(thresholds[1])
+    for legacy in ("thr_p1_cal_0p8_fa_wk", "thr_p2_cal_1p5_fa_wk"):  # 예전 번들의 옛 이름 키는 값이 어긋나지 않게 지운다
+        manifest["thresholds"].pop(legacy, None)
     config = public_config(manifest, [p.name for p in sorted((bundle / "preprocessors").glob("*.json"))])
     manifest["config_fingerprint"] = fingerprint(config)
     store.write_json("final_ensemble_manifest.json", manifest)

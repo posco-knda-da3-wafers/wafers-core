@@ -6,8 +6,6 @@
 - 20대 장비의 4초 원천 센서 데이터에서 최종 18개 피처(고장 이력 8 + 10분 센서·PM 10)를 만들고,
   LightGBM · XGBoost · CatBoost × 3폴드(3h 긴급 9개 + 12h 예방 9개 = 총 18개 모델)를 학습합니다.
 - 학습에 쓰지 않은 보정 구간(55~70%)에서 오경보 목표(예방 주 2회)에 맞는 경보 임계값을 확정합니다.
-- 기존 6h/24h 동결 모델은 `outputs/models/`에 유지합니다. 구형 모델을 평가할 때는
-  `02_evaluate.py --models-dir outputs/models`로 저장 경로를 명시합니다.
 
 [실행 전 준비]
 - `ml/data/interim/` 폴더에 장비 parquet 20개 + `faults.parquet` + `manifest.json`
@@ -21,7 +19,7 @@
   python ml/scripts/01_train.py --fold-cache-dir outputs/fold_cache --evaluate
 
 [어디에 무엇이 저장되나요?]
-  1) `outputs/models_3h12h/` (기본 `--out-dir`, 기존 동결 폴더와 분리)
+  1) `outputs/models/` (기본 `--out-dir`)
      - `p1_3h_*.{txt,json,cbm}` (9개), `p2_12h_*.{txt,json,cbm}` (9개): 학습 완료 모델 18개
      - `final_ensemble_manifest.json`: 가중치 · 임계값 · 피처 순서 · 트리 수 설정 파일
      - `preprocessors/preprocessor_fold{1,2,3}_ref{0.400,0.475,0.550}.json`: 폴드별 정규화·PM 기준선
@@ -261,7 +259,7 @@ def main() -> None:
     ens, splits = train_d0_ensemble(fold_frames, bounds, cal_fa_p1=args.cal_fa_p1, cal_fa_p2=args.cal_fa_p2)
     mpath = ens.save(args.out_dir)
     # 임계값을 맞춘 주간 오경보 목표를 명시한다. 재학습 사이클(ml/mlops/cycles.bundle_fa_cap)이 이 값을
-    # 승격 게이트·후보 보정의 예산으로 쓴다 (호환용 키 thr_p2_cal_1p5_fa_wk 는 이름과 달리 목표를 담지 않음).
+    # 승격 게이트·후보 보정의 예산으로 쓴다.
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
     manifest["thresholds"].update({"cal_fa_wk_p1": float(args.cal_fa_p1), "cal_fa_wk_p2": float(args.cal_fa_p2)})
     mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")

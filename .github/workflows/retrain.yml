@@ -3,16 +3,14 @@
 # 실행마다 사이클 하나(데이터 시간 10% ≈ 평균 6주)만 진행하고, 진행 상태는 Release mlops-state 에 보관한다.
 # 모든 사이클이 끝나면 데이터를 받지 않고 "할 일 없음"으로 끝난다 (처음부터: mlops-state 릴리스 삭제).
 # 준비: Release mlops-data-v1(원천 데이터, retrain_next.py upload-data) + model-<기준 버전>(publish_release.py) 이 있어야 함.
-# ※ schedule·workflow_dispatch 는 이 파일이 기본 브랜치(main)에 있어야 동작한다. 시각은 UTC.
+# 주기 실행: EC2 cron(ops/ec2/trigger-retrain.sh)이 매월 1일 00:00 KST 에 GitHub API 로 이 워크플로를
+#   workflow_dispatch(ref=develop) 요청한다. GitHub schedule 은 시각 보장이 없고 실제로 실행되지 않아 쓰지 않는다.
+#   (schedule 을 함께 두면 같은 날 두 번 실행되어 한 달에 사이클 2개가 진행되므로 실행 경로는 EC2 cron 하나)
+# Actions 탭 Run workflow 로 수동 실행도 가능하다.
 name: Retrain (scheduled)
 run-name: "Retrain next cycle (${{ github.event_name }})"
 
 on:
-  schedule:
-    # 매월 1일 00:00 KST = 전달 말일 15:00 UTC. cron 은 말일 지정이 안 돼 28~31일 15:00 UTC 에 깨어나고,
-    # 아래 when 작업이 한국 날짜가 1일인 날만 진행시킨다.
-    # 시연 때는 "0 * * * *"(매시 정각)로 잠깐 바꾸고 when 의 날짜 확인을 건너뛰게(DEMO_EVERY_RUN=true) 한 뒤 되돌린다.
-    - cron: "0 15 28-31 * *"
   workflow_dispatch: {}
 
 concurrency:
@@ -22,29 +20,8 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  DEMO_EVERY_RUN: "false"    # 시연용: true 면 schedule 실행도 날짜 확인 없이 진행
-
 jobs:
-  when:
-    runs-on: ubuntu-latest
-    outputs:
-      go: ${{ steps.check.outputs.go }}
-    steps:
-      - id: check
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          day=$(TZ=Asia/Seoul date +%d)
-          if [ "$EVENT" != "schedule" ] || [ "$DEMO_EVERY_RUN" = "true" ] || [ "$day" = "01" ]; then
-            echo "go=true" >> "$GITHUB_OUTPUT"; echo "진행 ($EVENT, KST ${day}일)"
-          else
-            echo "go=false" >> "$GITHUB_OUTPUT"; echo "건너뜀: KST ${day}일 (매월 1일에만 재학습)"
-          fi
-
   train:
-    needs: when
-    if: needs.when.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:

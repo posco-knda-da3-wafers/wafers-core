@@ -5,11 +5,13 @@
 ## 설치 (3단계)
 
 1. **패키지 설치**: 저장소 루트에서 `pip install -r requirements.txt`
-2. **모델 및 원천 데이터 압축해제** (`outputs/`, `ml/data/`는 `.gitignore` 대상):
-   - 팀 공유 드라이브의 `wafers_model_v1.zip` → `outputs/models/`
+2. **모델 및 원천 데이터 준비** (`outputs/`, `ml/data/`는 `.gitignore` 대상):
+   - GitHub Release `model-cooling_3h12h_v1.0` 의 `cooling_3h12h_v1.0.tar.gz` → `bundle/` 내용을 `outputs/models/` 로
    - 팀 공유 드라이브의 `interim_raw.zip` → `ml/data/interim/` (학습·평가·DB CSV 재생성 시 필요)
    ```powershell
-   Expand-Archive -Path wafers_model_v1.zip -DestinationPath outputs/models -Force
+   gh release download model-cooling_3h12h_v1.0 --pattern cooling_3h12h_v1.0.tar.gz --dir outputs/release_dist
+   tar -xzf outputs/release_dist/cooling_3h12h_v1.0.tar.gz -C outputs/releases
+   Copy-Item -Recurse outputs/releases/cooling_3h12h_v1.0/bundle outputs/models
    Expand-Archive -Path interim_raw.zip -DestinationPath ml/data/interim -Force
    ```
 3. **환경변수 (선택)**: 기본 경로(`outputs/models`, `outputs/models/preprocessors`) 외 다른 폴더를 쓸 때만 지정합니다.
@@ -52,7 +54,7 @@
 | 브리지 | `run_mlops_bridge.py` | 파일 레지스트리 기반 API 3종 ↔ 대시보드 로컬 연동 기동 및 HTTP 스모크 테스트 |
 
 ```powershell
-# 01~04 전체 순서 실행 (이미 wafers_model_v1.zip을 outputs/models/에 풀었으면 01은 생략 가능)
+# 01~04 전체 순서 실행 (이미 outputs/models/에 모델 묶음을 두었으면 01은 생략 가능)
 python ml/scripts/01_train.py
 python ml/scripts/02_evaluate.py --with-ci
 python ml/scripts/03_predict.py --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run
@@ -68,8 +70,7 @@ python ml/scripts/03_predict.py --raw-tool-parquet ml/data/interim/01M02.parquet
 - **입력 피처**: 총 **18피처** (고장 이력 8 + 10분 센서·PM 카운터 10, 폴드별 3개 전처리기 필수)
 - **모델 구조**: **LightGBM · XGBoost · CatBoost** × **3폴드** 무가중 로짓 가중 앙상블 (총 18개 네이티브 모델)
 - **임계값·성능** (평가 구간 70~100%, 전체 20대 통합 기준):
-  - **기본 3h·12h (`FA 2.0/주`)**: `P1 0.081336` / `P2 0.127950` · 관측 재현율 **73.1% (`125/171`)**, 정밀도 **29.3% (`165/564`)**, **F2 0.562**, 주간 오경보 **1.68/주**, 선행 중앙 **5.65h**
-  - *(구형 6h·24h 기준선 `FA 1.5/주`: `P1 0.180233` / `P2 0.273669` · 관측 재현율 70.3% `123/175`, F2 0.629, 주간 오경보 1.07/주, 선행 중앙 11.75h)*
+  - **기본 3h·12h (`FA 2.0/주`)**: `P1 0.081336` / `P2 0.127950` · 관측 재현율 **73.1% (`125/171`)**, 정밀도 **29.2% (`165/565`)**, **F2 0.562**, 주간 오경보 **1.68/주**, 선행 중앙 **5.65h**
 
 ## 로깅 및 단위 테스트
 

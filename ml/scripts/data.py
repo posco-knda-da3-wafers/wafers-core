@@ -171,11 +171,11 @@ def mark_fault_episodes(
 
     if has_etch:
         ev_times = events["event_time"].to_numpy(dtype=np.float64)
-        rows_24h = (
+        rows_in_window = (
             np.searchsorted(etching_times, ev_times, side="right")
             - np.searchsorted(etching_times, ev_times - LABEL_WINDOW_HOURS * SECONDS_PER_HOUR, side="left")
         )
-        is_observable = rows_24h >= OBSERVABLE_MIN_ETCHING_ROWS
+        is_observable = rows_in_window >= OBSERVABLE_MIN_ETCHING_ROWS
     else:
         is_observable = np.ones(len(events), dtype=bool)
 

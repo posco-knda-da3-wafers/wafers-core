@@ -62,7 +62,7 @@ python ml/scripts/run_cycles.py --base-release outputs/releases/cooling_3h12h_v1
 | T=.90 | 판정: 승격이면 v1.1 `status=active` + 설비별 .90 부터 `deployments`, 아니면 `rejected`. 같은 방식으로 v1.2 학습 |
 | 1.0 | v1.2 판정: 이후 운영 구간이 없어 `approved`/`rejected` 기록만 (화면에서 수동 전환은 가능) |
 
-- 오경보 예산(FA/주)은 **기준 번들의 보정 목표**를 그대로 쓴다: manifest `thresholds.cal_fa_wk_p2`(01_train 이 기록, 3h12h = 2.0) → 없으면 구형 6h24h 키 이름(`thr_p2_cal_1p5_fa_wk` → 1.5) → 기본 2.0. 후보 임계값 보정과 게이트 상한에 같은 값이 쓰여, 챔피언과 같은 운영점에서 비교된다. `--fa-cap` 으로 바꿀 수 있다.
+- 오경보 예산(FA/주)은 **기준 번들의 보정 목표**를 그대로 쓴다: manifest `thresholds.cal_fa_wk_p2`(01_train 이 기록, 3h12h = 2.0) → 없으면 기본 2.0. 후보 임계값 보정과 게이트 상한에 같은 값이 쓰여, 챔피언과 같은 운영점에서 비교된다. `--fa-cap` 으로 바꿀 수 있다.
 - 게이트: FA ≤ 예산(20·19대), 재현율·F2 비퇴행(20·19대, 하나라도 떨어지면 hold), 무결성, **평가 고장 30건 미만이면 hold**. 사유 `gate.reason` 은 실패한 지표만 값과 함께 적는다(예: `20대 F2 퇴행(0.556 → 0.538)`), 지표별 근거는 `gate.failures`.
 - 무결성에 포함: 입력 품질, 확률 유한, 결정성, 상태기계 일치, 학습 경계 감사, 판정 단계 읽기 범위, **챔피언 평가 예측 = DB 예측**.
 - DB 적재 CSV(T~100%)는 판정을 `cycle<k>/verdict.json` 으로 남긴 뒤에만 계산하고, `04_export_for_db.export_frames_for_db` 결과가 파이프라인 예측과 같은지 대조한다.

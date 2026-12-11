@@ -9,22 +9,21 @@
   종료 시점 `alarm_state` 스냅샷)을 100% 맞춘 DB 백필 전용 출력을 생성합니다.
 
 [실행 전 준비]
-- `outputs/models_3h12h/`: 모델 18개 + `preprocessors/` JSON 3개. 구형 모델은 `--models-dir outputs/models`로 읽습니다.
+- `outputs/models/`: 모델 18개 + `preprocessors/` JSON 3개.
 - `outputs/fold_cache/`의 `ref_{0.400,0.475,0.550}.parquet` (없으면 `ml/data/interim/`에서 자동 계산 후 캐시 저장)
 
 [실행 방법] (저장소 루트 `wafers-core/`에서 실행)
-  python ml/scripts/04_export_for_db.py --out-dir outputs/db_export_3h12h
+  python ml/scripts/04_export_for_db.py --out-dir outputs/db_export
 
-[어디에 무엇이 저장되나요?] (`--out-dir`, 예시 `outputs/db_export_3h12h/` 안에 CSV 4개 생성)
-  1) `predictions.csv`       — 20대 테스트 구간 10분 예측 시계열 (377,421행) → DB `predictions` 테이블용
-  2) `alarms.csv`            — 오경보 포함 전체 발령 경보 (564건) + 승격 부모 연결 → DB `alarms` 테이블용
-  3) `alarm_causes.csv`      — 전 경보 × 18피처 근사 TreeSHAP (10,152행) → DB `alarm_causes` 테이블용
+[어디에 무엇이 저장되나요?] (`--out-dir`, 예시 `outputs/db_export/` 안에 CSV 4개 생성)
+  1) `predictions.csv`       — 20대 테스트 구간 10분 예측 시계열 (378,861행) → DB `predictions` 테이블용
+  2) `alarms.csv`            — 오경보 포함 전체 발령 경보 (565건) + 승격 부모 연결 → DB `alarms` 테이블용
+  3) `alarm_causes.csv`      — 전 경보 × 18피처 근사 TreeSHAP (10,170행) → DB `alarm_causes` 테이블용
   4) `alarm_state_final.csv` — 테스트 종료 시점 20대별 쿨다운·카운터 스냅샷 (20행) → DB `alarm_state` 테이블용
 
 [다음 단계]
-- 기존 Docker DB 자동 적재 경로는 `outputs/db_export/`입니다. 새 결과는 별도 검토 후 연결하며
-  기존 CSV를 자동 덮어쓰지 않습니다. (DB 초기화 순서: `db/README.md`,
-  전체 산출물 설명: `outputs/README.md`)
+- `ml/scripts/package_release.py`로 모델 묶음과 함께 `outputs/releases/<버전>/` 릴리스로 묶어 DB 에 적재합니다.
+  (릴리스 형식: `docs/MLOPS_RELEASE.md`, 전체 산출물 설명: `outputs/README.md`)
 """
 from __future__ import annotations
 
@@ -170,7 +169,7 @@ def export_test_for_db(
     fold_cache_dir: Path | None,
     manifest_path: Path,
     out_dir: Path,
-    model_version: str = "d0_unweighted_v1.0",
+    model_version: str = "cooling_3h12h_v1.0",
     interim_dir: Path | None = INTERIM_DIR,
     preprocessors_dir: Path | None = None,
     save_fold_cache: bool = True,

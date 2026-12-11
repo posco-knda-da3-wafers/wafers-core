@@ -5,8 +5,8 @@
     outputs/releases/<버전>/
       release.json   SHA256SUMS   bundle/...   data/{predictions,alarms,alarm_causes,alarm_state}.csv
 
-예) 기존 6h24h 시드 모델을 기준 버전으로 묶기:
-    python ml/scripts/package_release.py --version d0_unweighted_v1.0 --bundle outputs/models \\
+예) 3h12h 모델을 기준 버전으로 묶기:
+    python ml/scripts/package_release.py --version cooling_3h12h_v1.0 --bundle outputs/models \\
         --export outputs/db_export --available-from 0.70 --status active --deploy-from-first-prediction
 """
 from __future__ import annotations
