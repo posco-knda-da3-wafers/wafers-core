@@ -1,6 +1,7 @@
 # 모델 아키텍처 및 학습·운영 파이프라인 다이어그램
 
-> **기준 모델**: `Final_D0_unweighted` (`D0` 18피처 = 이력 8 + 10분 센서 10, 불균형처리 `none`, 4초 HF·Stage 2·DL 제외)
+> **기준 모델**: `cooling_3h12h_v1.0` (P1 3h / P2 12h, `D0` 18피처 = 이력 8 + 10분 센서 10, 불균형처리 `none`, 4초 HF·Stage 2·DL 제외)
+> 다이어그램은 Mermaid 코드로 관리한다 (GitHub·VS Code 에서 바로 렌더링).
 > **연계 문서**: [model_review_report.md](model_review_report.md) · [db_handoff_model.md](db_handoff_model.md)
 
 ---
@@ -20,22 +21,22 @@ flowchart LR
     end
 
     subgraph ENS["3. 3-GBDT x 3폴드 앙상블 (model.py, 총 18모델, 무가중)"]
-        P1M["P1 (6h) 9모델\nLGB 3 + XGB 3 (iteration_range) + Cat 3"]
-        P2M["P2 (24h) 9모델\nLGB 3 + XGB 3 (iteration_range) + Cat 3"]
+        P1M["P1 (3h) 9모델\nLGB 3 + XGB 3 (iteration_range) + Cat 3"]
+        P2M["P2 (12h) 9모델\nLGB 3 + XGB 3 (iteration_range) + Cat 3"]
         LOGIT["폴드 가중 평균 b=[0.25, 0.35, 0.40]\n패밀리 로짓 가중 결합\nsigmoid(sum a_f * logit(sum b_k * p_fk))"]
     end
 
     subgraph OPS["4. 임계값 및 통합 운영 상태머신 (alarm.py)"]
-        THR["55~70% OOS 보정 임계값 (기본 FA 1.5)\nP1(6h) >= 0.180233 (0.8 FA/wk)\nP2(24h) >= 0.273669 (1.5 FA/wk)"]
+        THR["55~70% OOS 보정 임계값 (운영점 FA 2.0)\nP1(3h) >= 0.081336 (1.0667 FA/wk)\nP2(12h) >= 0.127950 (2.0 FA/wk)"]
         SM["운영 상태머신 (alarm_state 영속)\nt <= last_ts 멱등 skip (되감기 금지) + 24h 워밍업 게이트\nfresh + 2연속 디바운스(20분) + 12h 쿨다운 + P1 승격"]
     end
 
     subgraph DIAG["5. 경보 발령 및 원인 진단 (explain.py)"]
         ALM["경보 발령 3등급 (전역 bigint alarm_id + parent_alarm_id)\nP1_new / P2_new / P1_escalation\nactive 만료: t + 12h"]
-        SHAP["온디맨드 근사 앙상블 TreeSHAP\n해당 P1/P2 9모델 합산 (경계 일치 98.2%)\n이력 75.4% / 센서 24.6% (음수 포함)\n6개 설비 부위 및 권장 조치 매핑"]
+        SHAP["온디맨드 근사 앙상블 TreeSHAP\n해당 P1/P2 9모델 로짓 합산 (음수 포함)\n6개 설비 부위 및 권장 조치 매핑"]
     end
 
-    subgraph PH["별도 규칙 분기: 고압 (pressure_high, 6h)"]
+    subgraph PH["별도 규칙 분기: 고압 (pressure_high)"]
         PHIN["정지 공백(last_gap_hours)\n재가동 경과(hours_since_restart)\n직전 고압 경과(hours_since_fault_pressure_high)"]
         PHR["운영 규칙 R2 / R4 판정\nR2: 12h+ 정지 후 재가동 2h 이내\nR4: R2 OR 최근 24h 고압 재발\n(R3/R5 참고용 제외)"]
     end
@@ -45,7 +46,7 @@ flowchart LR
         DB_STATE["alarm_state\n(디바운스 카운터, active 만료)"]
         DB_ALM["alarms\n(발령 ID, 등급, 만료, ops_status)"]
         DB_CAUSE["alarm_causes\n(SHAP 부위·피처·기여도·조치)"]
-        DB_META["model_registry / feature_subsystem_mapping\nevaluation_metrics / maintenance_feedback"]
+        DB_META["models / feature_subsystem_mapping\nmodel_deployments / model_events"]
     end
 
     subgraph OFF["비활성 / 폐기 모듈"]
@@ -78,10 +79,6 @@ flowchart LR
     DB_META -. "부위·조치 참조" .-> SHAP
 ```
 
-### 렌더링 이미지 (`ml/docs/figures/model_architecture.png`)
-
-![모델 아키텍처 다이어그램](figures/model_architecture.png)
-
 ---
 
 ## 2. 누수 차단 학습 · 튜닝 · 보정 · 평가 파이프라인 (Mermaid)
@@ -97,10 +94,6 @@ flowchart LR
 
     S1 --> S2 --> S3 --> S4
 ```
-
-### 렌더링 이미지 (`ml/docs/figures/training_pipeline.png`)
-
-![학습·검증 파이프라인 다이어그램](figures/training_pipeline.png)
 
 ---
 

@@ -36,8 +36,8 @@ def test_train_refs_and_calibration_follow_T():
 
 
 @pytest.mark.parametrize("version,step,expected", [
-    ("d0_unweighted_v1.0", 1, "d0_unweighted_v1.1"),
-    ("d0_unweighted_v1.0", 2, "d0_unweighted_v1.2"),
+    ("cooling_3h12h_v1.0", 1, "cooling_3h12h_v1.1"),
+    ("cooling_3h12h_v1.0", 2, "cooling_3h12h_v1.2"),
     ("cooling_3h12h_v1.9", 1, "cooling_3h12h_v1.10"),
 ])
 def test_version_auto_increment(version, step, expected):
@@ -161,7 +161,7 @@ def test_frame_cache_reads_only_up_to_requested_fraction(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cycles, "compute_frames", fake_compute)
     monkeypatch.setattr(cycles, "load_preprocessors", lambda bundle: [None] * 3)
-    monkeypatch.setattr(cycles.Version, "window", property(lambda self: 24))
+    monkeypatch.setattr(cycles.Version, "window", property(lambda self: 12))
     cache = cycles.FrameCache(tmp_path, BOUNDS)
     v = cycles.Version("v1.0", tmp_path, .70)
     cache.get(v, .90, .55)
@@ -172,22 +172,12 @@ def test_frame_cache_reads_only_up_to_requested_fraction(tmp_path, monkeypatch):
 
 
 def test_fa_cap_follows_base_bundle_calibration_target(tmp_path):
-    import json
-    (tmp_path / "final_ensemble_manifest.json").write_text(json.dumps(
-        {"thresholds": {"thr_p1_cal_0p8_fa_wk": .18, "thr_p2_cal_1p5_fa_wk": .27}}), encoding="utf-8")
-    assert cycles.bundle_fa_cap(tmp_path) == 1.5
-    (tmp_path / "final_ensemble_manifest.json").write_text(json.dumps({"thresholds": {"thr_p2": .1}}), encoding="utf-8")
-    assert cycles.bundle_fa_cap(tmp_path) == cycles.FA_CAP
-
-
-def test_fa_cap_3h12h_uses_recorded_target_not_legacy_key_name(tmp_path):
-    """3h12h(FA_2.0) manifest 는 호환용 thr_p2_cal_1p5_fa_wk 키도 갖지만 예산은 기록된 목표 2.0 이다."""
+    """예산은 manifest 에 기록된 보정 목표(cal_fa_wk_p2), 없으면 기본값 FA_CAP 이다."""
     import json
     path = tmp_path / "final_ensemble_manifest.json"
-    thr = {"thr_p2": .128, "thr_p2_cal_1p5_fa_wk": .128}
-    path.write_text(json.dumps({"horizons_hours": [3, 12], "thresholds": {**thr, "cal_fa_wk_p2": 2.0}}), encoding="utf-8")
-    assert cycles.bundle_fa_cap(tmp_path) == 2.0
-    # 목표 기록이 없는 3h12h manifest(팀원 이전 학습본): 키 이름(1.5)을 믿지 않고 기본값 2.0
+    thr = {"thr_p1": .081, "thr_p2": .128}
+    path.write_text(json.dumps({"horizons_hours": [3, 12], "thresholds": {**thr, "cal_fa_wk_p2": 1.5}}), encoding="utf-8")
+    assert cycles.bundle_fa_cap(tmp_path) == 1.5
     path.write_text(json.dumps({"horizons_hours": [3, 12], "thresholds": thr}), encoding="utf-8")
     assert cycles.bundle_fa_cap(tmp_path) == cycles.FA_CAP == 2.0
 

@@ -129,7 +129,7 @@ class AlarmInfo(BaseModel):
     is_escalation: bool  # P2→P1 승격 여부
     parent_alarm_id: int | None  # 승격 시 부모 경보 ID
     active_until: datetime
-    shap_model_track: str | None  # P1_6h / P2_24h
+    shap_model_track: str | None  # P1_3h / P2_12h
     base_logit: float | None
 
 

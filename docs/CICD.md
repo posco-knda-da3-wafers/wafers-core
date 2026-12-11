@@ -41,7 +41,6 @@ main 머지(push)       → 배포(deploy.yml): EC2 SSH → 코드 갱신 → co
 2. `APP_DIR` 경로에 레포를 clone 합니다. private 레포라면 deploy key 를 등록합니다.
 3. `.env` 를 작성합니다 (`.env.example` 참고).
 4. `mkdir -p outputs/releases` 로 모델 릴리스 폴더를 만들어 둡니다(docker 가 먼저 만들면 root 소유라 적재 워크플로가 못 씀). 모델 데이터는 직접 올리지 않습니다. 아래 **모델 적재** 워크플로가 `outputs/releases/<버전>/` 을 채웁니다.
-   - [과도기] 이전 코드로 롤백하면 init SQL 이 `outputs/db_export/*.csv`, `outputs/models/final_ensemble_manifest.json` 시드를 읽습니다. 5단계(API 버전 합성) 안정화 전까지 EC2 에서 지우지 않습니다.
 5. 보안 그룹에서 22번 포트를 엽니다. Actions 러너 IP 가 유동적이므로 키 인증으로 보호합니다.
 
 ## 수동 실행 (Actions 탭 → Deploy → Run workflow)
@@ -99,7 +98,7 @@ python ml/scripts/publish_release.py --version <버전>             # 실제 적
 5. 자동 실행 확인(선택): EC2 crontab 에 몇 분 뒤 시각의 1회 줄을 추가(`분 시 일 월 * /home/ubuntu/bin/trigger-retrain.sh # wafers-test`, UTC) → 그 시각에 다음 버전이 사람 없이 생성·적재 → 확인 후 `crontab -l | grep -v wafers-test | crontab -` 로 삭제.
 6. 대시보드 모델 정보 창에서 v1.1·v1.2(판정·사유) 확인 → 강제 전환 시연.
 - 처음부터 다시: Release `mlops-state`, `model-cooling_3h12h_v1.1`, `model-cooling_3h12h_v1.2` 를 지우고, EC2 의 `outputs/releases/cooling_3h12h_v1.1`·`v1.2` 폴더도 지운 뒤(재초기화가 폴더의 모든 릴리스를 다시 적재함) Deploy(`reset_db`) → 4부터.
-- 기준 모델을 바꿀 때(예: 6h24h `d0_unweighted` → 3h12h `cooling_3h12h`): `mlops-state` 삭제(계획이 달라 그대로면 재학습이 거부됨), EC2 `outputs/releases/` 의 이전 기준 계열 폴더를 백업 위치로 옮김(재초기화 때 두 기준이 함께 활성되지 않게) → 2부터.
+- 기준 모델을 바꿀 때(예: `cooling_3h12h` → 새 기준 계열): `mlops-state` 삭제(계획이 달라 그대로면 재학습이 거부됨), EC2 `outputs/releases/` 의 이전 기준 계열 폴더를 백업 위치로 옮김(재초기화 때 두 기준이 함께 활성되지 않게) → 2부터.
 
 ## 모델 버전 전환 (대시보드)
 대시보드 모델 정보 창에서 `POST /api/v1/models/{버전}/activate` 로 전환·롤백합니다 (규칙: [MLOPS_RELEASE.md](MLOPS_RELEASE.md#버전-전환-post-apiv1modelsversionactivate)).

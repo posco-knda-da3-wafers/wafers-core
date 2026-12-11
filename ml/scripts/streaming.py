@@ -219,7 +219,7 @@ class StreamingWorker:
         preprocessors: Sequence[FeaturePreprocessor],
         thr_p1: float | None = None,
         thr_p2: float | None = None,
-        model_version: str = "d0_unweighted_v1.0",
+        model_version: str = "cooling_3h12h_v1.0",
         compute_shap_on_alarm: bool = True,
         rule_cooldown_hours: float = ALARM_COOLDOWN_HOURS,
         alarm_id_generator: Callable[[], int] | None = None,

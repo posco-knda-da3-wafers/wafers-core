@@ -58,7 +58,6 @@ CALIBRATION_SPAN = .05                  # 임계값 보정 [T-.05, T)
 PURGE_HOURS = 72
 MIN_EVAL_EVENTS = 30
 FA_CAP = 2.0                            # 기준 번들에 보정 목표가 없을 때만 쓰는 기본값
-FA_TARGET_KEY = re.compile(r"^thr_p2_cal_(?P<a>\d+)p(?P<b>\d+)_fa_wk$")
 REQUIRED_EXPORT_COLUMNS = ("last_gap_hours", "hours_since_restart", "hours_since_fault_pressure_high",
                            "hours_to_cooling_loss", "hours_to_onset_cooling_loss", "window_age_minutes")
 VERSION_PATTERN = re.compile(r"^(?P<prefix>.*v)(?P<major>\d+)\.(?P<minor>\d+)$")
@@ -95,7 +94,7 @@ def calibration_window(T: float) -> tuple[float, float]:
 
 
 def next_version(version: str, step: int = 1) -> str:
-    """'d0_unweighted_v1.0' → 'd0_unweighted_v1.1'. 버전 끝이 vX.Y 가 아니면 거부한다."""
+    """'cooling_3h12h_v1.0' → 'cooling_3h12h_v1.1'. 버전 끝이 vX.Y 가 아니면 거부한다."""
     m = VERSION_PATTERN.fullmatch(version)
     if not m:
         raise ValueError(f"버전 끝이 vX.Y 형식이어야 자동 증가할 수 있습니다: {version}")
@@ -107,20 +106,13 @@ def bundle_fa_cap(bundle, default: float = FA_CAP) -> float:
 
     후보를 챔피언과 다른 운영점(더 많은 오경보)으로 보정하면 F2 비교가 공정하지 않으므로,
     트리 수·가중치처럼 오경보 예산도 기준 모델 것을 그대로 쓴다.
-      1) thresholds.cal_fa_wk_p2 (01_train 이 실제 보정 목표를 기록, 예 3h12h FA_2.0 → 2.0)
-      2) 구형 6h24h manifest(horizons_hours 없음)의 키 이름 thr_p2_cal_1p5_fa_wk → 1.5
-         (3h12h 이후 manifest 는 이 키를 호환용으로만 남겨 이름이 목표와 다를 수 있어 읽지 않는다)
-      3) 기본값 FA_CAP
+      1) thresholds.cal_fa_wk_p2 (01_train 이 실제 보정 목표를 기록, 예 FA_2.0 → 2.0)
+      2) 기본값 FA_CAP
     """
     manifest = json.loads((Path(bundle) / "final_ensemble_manifest.json").read_text(encoding="utf-8"))
     thresholds = manifest.get("thresholds", {})
     if thresholds.get("cal_fa_wk_p2") is not None:
         return float(thresholds["cal_fa_wk_p2"])
-    if "horizons_hours" not in manifest:
-        for key in thresholds:
-            m = FA_TARGET_KEY.fullmatch(key)
-            if m:
-                return float(f"{m['a']}.{m['b']}")
     return float(default)
 
 
