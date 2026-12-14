@@ -1,8 +1,14 @@
 """app/inflight.py 동시 처리 상한 미들웨어 (DB 불필요)."""
 
 import asyncio
+import sys
+from pathlib import Path
 
-from app.inflight import InflightLimit
+# CI 는 레포 루트에서 python -m pytest api/tests 로 실행 → api/ 를 경로에 넣어야 app 패키지를 찾는다 (다른 테스트와 같은 방식)
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "api"))
+
+from app.inflight import InflightLimit  # noqa: E402
 
 
 def make_app(active, peak, hold):
