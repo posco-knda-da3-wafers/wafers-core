@@ -33,10 +33,9 @@ docker compose version
 ```powershell
 git clone https://github.com/posco-knda-da3-wafers/wafers-core.git
 cd wafers-core
-git checkout develop
 ```
 
-- 작업은 `develop`에서 `feat/이름/작업명` 브랜치를 만들어 진행하고, PR 대상(base)은 `develop`입니다.
+- 기본 브랜치는 `main`입니다. 작업은 `main`에서 `feat/이름/작업명` 브랜치를 만들어 진행하고, PR 대상(base)은 `main`입니다.
   ```powershell
   git checkout -b feat/이름/작업명
   ```

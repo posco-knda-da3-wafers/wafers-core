@@ -2,8 +2,7 @@
 
 ## 흐름
 ```
-feat/* → develop PR   → CI(ci.yml): API 이미지 빌드 + compose 문법 검증
-develop → main PR     → CI
+feat/* → main PR      → CI(ci.yml): API 이미지 빌드 + compose 문법 검증
 main 머지(push)       → 배포(deploy.yml): EC2 SSH → 코드 갱신 → compose up -d --build → /health/db 확인
                                          → DB 가 비어 있으면 outputs/releases 의 모든 모델 릴리스 적재
                                          └ 실패 시 이전 커밋으로 자동 롤백, 워크플로는 실패로 표시
@@ -32,7 +31,7 @@ main 머지(push)       → 배포(deploy.yml): EC2 SSH → 코드 갱신 → co
    | `EC2_USER` | `ubuntu` (Ubuntu AMI) / `ec2-user` (Amazon Linux) |
    | `EC2_SSH_KEY` | `.pem` 파일 전체 내용 |
    | `APP_DIR` | EC2 안의 레포 경로 (예: `/home/ubuntu/wafers-core`) |
-3. **Settings → Branches** (`main`, `develop`):
+3. **Settings → Branches** (`main`, 기본 브랜치):
    - Require a pull request before merging
    - Require status checks to pass → `build` 선택
 
@@ -76,9 +75,9 @@ python ml/scripts/publish_release.py --version <버전>             # 실제 적
 
 ## 주기 자동 재학습 (Actions 탭 → Retrain (scheduled))
 학습은 GitHub 러너(공개 저장소 4코어·16GB)에서, EC2 는 적재만 합니다. 세부: [ml/mlops/README.md](../ml/mlops/README.md#주기-자동-재학습-githubworkflowsretrainyml-mlscriptsretrain_nextpy)
-- 주기: 매월 1일 00:00 KST. **EC2 cron** 이 [ops/ec2/trigger-retrain.sh](../ops/ec2/trigger-retrain.sh) 로 GitHub API 에 실행을 요청합니다(workflow_dispatch, develop). GitHub `schedule` 은 시각 보장이 없고 이 저장소에서 실제로 실행되지 않아 쓰지 않습니다. 둘을 함께 두면 같은 날 두 번 돌아 사이클 2개가 진행되므로 `retrain.yml` 에는 schedule 이 없습니다.
+- 주기: 매월 1일 00:00 KST. **EC2 cron** 이 [ops/ec2/trigger-retrain.sh](../ops/ec2/trigger-retrain.sh) 로 GitHub API 에 실행을 요청합니다(workflow_dispatch, main). GitHub `schedule` 은 시각 보장이 없고 이 저장소에서 실제로 실행되지 않아 쓰지 않습니다. 둘을 함께 두면 같은 날 두 번 돌아 사이클 2개가 진행되므로 `retrain.yml` 에는 schedule 이 없습니다.
 - 실행 1회 = 다음 재생 사이클 하나(데이터 시간 약 6주). 끝난 뒤의 실행은 "할 일 없음"으로 바로 끝납니다.
-- 수동 실행: Actions → Retrain (scheduled) → Run workflow. 워크플로는 기본 브랜치(develop) 파일로 돕니다. 적재는 `production` Environment 의 EC2 Secrets 를 `secrets: inherit` 로 씁니다.
+- 수동 실행: Actions → Retrain (scheduled) → Run workflow. 워크플로는 기본 브랜치(main) 파일로 돕니다. 적재는 `production` Environment 의 EC2 Secrets 를 `secrets: inherit` 로 씁니다.
 
 ### EC2 cron 설치 (1회)
 1. 토큰: GitHub → Settings → Developer settings → Fine-grained tokens. Resource owner `posco-knda-da3-wafers`, 저장소 `wafers-core` 만, 권한 **Actions: Read and write** 만. 만료는 운영 기간에 맞춰(만료되면 로그에 `HTTP 401`, 재발급 후 같은 파일에 덮어쓰기).
