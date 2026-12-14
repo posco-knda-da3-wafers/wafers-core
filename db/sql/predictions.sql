@@ -34,4 +34,10 @@ CREATE TABLE predictions (
 -- API 는 버전을 모른 채 설비·시간 범위로 조회한 뒤 model_deployments 와 조인한다 → 설비·시각 순 인덱스
 CREATE INDEX predictions_tool_time ON predictions (tool_id, checkpoint_sec);
 
+-- 재생 범위(min/max checkpoint_sec)는 거의 모든 조회 API 가 요청마다 계산한다 (app/fleet_state.py resolve_as_of).
+-- 위 인덱스들은 checkpoint_sec 가 앞 열이 아니라 min/max 에 못 쓰여 매번 전체 스캔(약 75만 행, ~100ms)이 됐다 → 전용 인덱스로 양 끝만 읽는다
+-- 운영 DB(이미 초기화된 볼륨)에는 init SQL 이 다시 돌지 않으므로 같은 인덱스를 따로 만든다:
+--   CREATE INDEX CONCURRENTLY IF NOT EXISTS predictions_checkpoint_sec ON predictions (checkpoint_sec);
+CREATE INDEX predictions_checkpoint_sec ON predictions (checkpoint_sec);
+
 COMMIT;
