@@ -259,3 +259,6 @@ outputs/*
 
 # Local test scratch directories
 .pytest_tmp/
+
+# 발표 시연 대비 부하 테스트 (2026-12-14, 로컬 전용: 스크립트·측정 결과 모두 올리지 않음)
+ops/loadtest/

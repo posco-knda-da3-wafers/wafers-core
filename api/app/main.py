@@ -2,11 +2,19 @@ from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+import os
+
+from app.database import MAX_CONNECTIONS, get_db
+from app.inflight import InflightLimit
 from app.routers import alarms, fleet, maintenance, tools
 from app.routers import mlops
 
 app = FastAPI(title="Wafers API")
+
+# 동시 처리 상한: DB 최대 연결 수보다 작게 (이유는 app/inflight.py). 넘치는 요청은 최대 10초 기다린 뒤 503
+MAX_INFLIGHT = min(int(os.environ.get("API_MAX_INFLIGHT", "10")), MAX_CONNECTIONS)
+app.add_middleware(InflightLimit, limit=MAX_INFLIGHT,
+                   wait_seconds=float(os.environ.get("API_QUEUE_WAIT_SECONDS", "10")))
 app.include_router(fleet.router)
 app.include_router(tools.router)
 app.include_router(alarms.router)
