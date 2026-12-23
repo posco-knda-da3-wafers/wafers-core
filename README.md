@@ -187,7 +187,6 @@
 - 실시간 데이터 수집 한계로 인해 기록된 데이터를 시간순으로 공개하는 **재생(replay) 시뮬레이션**으로 운영을 재현
 - 데이터 시간 10%씩(장비당 약 6주) **2회** 재학습
 - 승격 게이트 (**5개 모두 통과**해야 승격)
-
 |번호|조건|
 |--|--|
 |1| 오경보 예산 `주 2.0회 이하` (20대·19대 모두)|
@@ -197,13 +196,12 @@
 |5| 평가 구간 고장 `30건 이상`|
 
 - 결과
-
 | 후보 | 학습 / 평가 구간 | 20대 재현율 | 20대 F2 | 오경보/주 | 판정 |
 |---|---|---|---|---|---|
 | v1.1 | 80% / 80~90% | 64.0% → 64.0% | 0.489 → 0.492 | 2.12 → 1.95 | ❌ 19대 F2 하락 (0.347 → 0.346) |
 | v1.2 | 90% / 90~100% | 65.8% → 63.4% | 0.533 → 0.526 | 1.07 → 0.90 | ❌ 20대·19대 재현율·F2 하락 |
 
-→ 후보 v1.1과 v1.2는 **모두 승격 게이트에서 거절**되어 v1.0을 `유지`, 오경보는 줄었지만 재현율·F2가 근소하게 떨어졌고, 게이트는 0.001의 하락도 막아 **나빠진 모델이 운영에 반영되지 않도록** 구현
+    → 후보 v1.1과 v1.2는 **모두 승격 게이트에서 거절**되어 v1.0을 `유지`, 오경보는 줄었지만 재현율·F2가 근소하게 떨어졌고, 게이트는 0.001의 하락도 막아 **나빠진 모델이 운영에 반영되지 않도록** 구현
 
 - 게이트 조건과 운영 흐름은 [MLOps 안내](ml/mlops/README.md) 참고
 
@@ -211,48 +209,46 @@
 
 - 전제 — Windows + Docker Desktop + Conda 환경 · 명령은 **저장소 루트(`wafers-core/`)** 에서 실행
 
-### 1. 환경 준비
-```powershell
-conda env create -f environment.yml   # Python 3.12 환경 'wafers' + requirements.txt 설치
-conda activate wafers
-copy .env.example .env                # DB 비밀번호·포트 설정 (커밋 금지)
-```
+    ### 1. 환경 준비
+    ```powershell
+    conda env create -f environment.yml   # Python 3.12 환경 'wafers' + requirements.txt 설치
+    conda activate wafers
+    copy .env.example .env                # DB 비밀번호·포트 설정 (커밋 금지)
+    ```
 
-### 2. API + DB 실행
-```powershell
-docker compose up -d --build
-curl.exe http://localhost:8000/health/db   # 결과 : {"status":"ok","database":"connected"}
-```
-- 처음 띄운 DB는 테이블만 있고 데이터가 비어 있어 `/api/tools` · `/api/fleet/summary` · `/api/v1/ops/kpi`는 `503 "predictions 데이터가 없습니다"`로 응답 (오류가 아닌 정상 상태)
-- 예측·경보를 조회하려면 모델 릴리스를 적재 → [SETUP 4-1](docs/SETUP.md#4-1-모델-버전-데이터-적재)을 따르면 릴리스 생성·적재까지 **약 6분** 소요 (원천 데이터 다운로드 시간 별도)
+    ### 2. API + DB 실행
+    ```powershell
+    docker compose up -d --build
+    curl.exe http://localhost:8000/health/db   # 결과 : {"status":"ok","database":"connected"}
+    ```
+    - 처음 띄운 DB는 테이블만 있고 데이터가 비어 있어 `/api/tools` · `/api/fleet/summary` · `/api/v1/ops/kpi`는 `503 "predictions 데이터가 없습니다"`로 응답 (오류가 아닌 정상 상태)
+    - 예측·경보를 조회하려면 모델 릴리스를 적재 → [SETUP 4-1](docs/SETUP.md#4-1-모델-버전-데이터-적재)을 따르면 릴리스 생성·적재까지 **약 6분** 소요 (원천 데이터 다운로드 시간 별도)
 
-### 3. 모델 학습·평가·추론
-원천 데이터는 GitHub Release `mlops-data-v1`, 모델 묶음은 `model-cooling_3h12h_v1.0`에서 다운로드 가능 — [ML 안내](ml/README.md#설치-3단계) 참고
-```powershell
-gh release download mlops-data-v1 --dir ml/data/interim   # 원천 데이터 22개 파일 (약 1.6GB, gh 로그인 필요)
+    ### 3. 모델 학습·평가·추론
+    원천 데이터는 GitHub Release `mlops-data-v1`, 모델 묶음은 `model-cooling_3h12h_v1.0`에서 다운로드 가능 — [ML 안내](ml/README.md#설치-3단계) 참고
+    ```powershell
+    gh release download mlops-data-v1 --dir ml/data/interim   # 원천 데이터 22개 파일 (약 1.6GB, gh 로그인 필요)
 
-python ml/scripts/01_train.py              # 18모델 학습 (약 5분, 모델 묶음을 받았으면 생략)
-python ml/scripts/02_evaluate.py --with-ci # 시험 구간 성능 + 95% CI (약 30초)
-python ml/scripts/03_predict.py --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run   # 약 40초
-python ml/scripts/04_export_for_db.py --out-dir outputs/db_export   # 약 20초
-```
+    python ml/scripts/01_train.py              # 18모델 학습 (약 5분, 모델 묶음을 받았으면 생략)
+    python ml/scripts/02_evaluate.py --with-ci # 시험 구간 성능 + 95% CI (약 30초)
+    python ml/scripts/03_predict.py --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run   # 약 40초
+    python ml/scripts/04_export_for_db.py --out-dir outputs/db_export   # 약 20초
+    ```
 
-### 4. 테스트
-```powershell
-python -m pytest -q ml/tests   # ML·MLOps 단위 테스트 (오프라인)
-python -m pytest -q api/tests  # 적재기·전환 API (DB 통합 테스트 7건은 아래 주소가 없으면 생략)
+    ### 4. 테스트
+    ```powershell
+    python -m pytest -q ml/tests   # ML·MLOps 단위 테스트 (오프라인)
+    python -m pytest -q api/tests  # 적재기·전환 API (DB 통합 테스트 7건은 아래 주소가 없으면 생략)
 
-# DB 통합 테스트까지 실행 — 2단계 DB가 떠 있는 상태에서 .env의 계정·포트로 지정 (임시 DB를 만들고 끝나면 삭제)
-$env:WAFERS_TEST_DATABASE_URL="postgresql://<POSTGRES_USER>:<POSTGRES_PASSWORD>@127.0.0.1:<DB_PORT>/<POSTGRES_DB>"
-python -m pytest -q api/tests
-```
+    # DB 통합 테스트까지 실행 — 2단계 DB가 떠 있는 상태에서 .env의 계정·포트로 지정 (임시 DB를 만들고 끝나면 삭제)
+    $env:WAFERS_TEST_DATABASE_URL="postgresql://<POSTGRES_USER>:<POSTGRES_PASSWORD>@127.0.0.1:<DB_PORT>/<POSTGRES_DB>"
+    python -m pytest -q api/tests
+    ```
 
----
 
 ## 📖API 요약
 
 - Swagger DOCS — `http://localhost:8000/docs`
-
 | 메서드 /경로 | 용도 |
 |---|---|
 | `GET /health`, `GET /health/db` | 서버·DB 상태 |
@@ -263,13 +259,12 @@ python -m pytest -q api/tests
 | `GET /api/v1/models`, `GET /api/v1/ops/kpi` | 모델 버전 목록·판정, 운영 KPI |
 | `POST /api/v1/models/{version}/activate` | 모델 버전 전환·롤백 (제어 토큰 필요) |
 
-→ 예측·경보 조회는 각 시각에 운영 중이던 버전의 값만 이어 붙여서 출력 ([운영 이력 합성](docs/MLOPS_RELEASE.md))
+    → 예측·경보 조회는 각 시각에 운영 중이던 버전의 값만 이어 붙여서 출력 — [운영 이력 합성](docs/MLOPS_RELEASE.md) 참고
 
 ## 💾DB 구조
-
+- `PostgreSQL 16` · 테이블 `12개` 스키마 → `db/sql/*.sql`이 DB 컨테이너 첫 기동 시 순서대로(001~010) 만들고 모델 버전별 데이터는 릴리스 적재기(`api/app/jobs/load_release.py`)가 적재
 [![WAFERS ERD](https://github.com/posco-knda-da3-wafers/.github/raw/main/profile/assets/erd.png)](https://github.com/posco-knda-da3-wafers/.github/raw/main/profile/assets/erd.png)
 
-- `PostgreSQL 16` · 테이블 `12개` 스키마 → `db/sql/*.sql`이 DB 컨테이너 첫 기동 시 순서대로(001~010) 만들고 모델 버전별 데이터는 릴리스 적재기(`api/app/jobs/load_release.py`)가 적재
 
 | 구분 | 테이블 | 내용 |
 |---|---|---|
