@@ -5,6 +5,12 @@ Windows + Docker Desktop 설치 완료를 전제로 합니다. 명령어는 Powe
 
 ## 버전
 
+### v1.1.0 (26/12/23)
+
+- 기본 브랜치 `main` 기준으로 브랜치·PR 안내 변경
+- 4-1 모델 버전 데이터 적재 추가 (원천 데이터 GitHub Release `mlops-data-v1` 다운로드 → 릴리스 생성 → 적재)
+- 로컬 DB가 메모리(tmpfs)라는 점을 반영해 `.env`·종료/초기화·트러블슈팅 설명 수정
+
 ### v1.0.0 (26/11/30)
 
 - 최초 작성
@@ -69,7 +75,7 @@ copy .env.example .env
 | `DB_PORT`           | 내 PC의 5432가 이미 사용 중이면 `5433` 등으로 변경                       |
 | `API_PORT`          | 내 PC의 8000이 이미 사용 중이면 변경 (이후 주소의 8000도 같이 바꿔서 접속) |
 
-> DB 데이터는 각자 PC의 Docker 볼륨에 저장되므로 팀원끼리 비밀번호가 달라도 됩니다.
+> 로컬 DB는 각자 PC의 메모리(tmpfs)에 만들어지고 컨테이너를 다시 띄울 때마다 빈 DB로 시작하므로, 팀원끼리 비밀번호가 달라도 됩니다.
 
 ## 4. Docker로 DB + API 실행
 
@@ -93,7 +99,10 @@ docker compose ps
 DB 는 빈 테이블로 뜹니다. 예측·경보는 `outputs/releases/<버전>/` 릴리스를 적재해야 화면에 나옵니다(형식: [MLOPS_RELEASE.md](MLOPS_RELEASE.md)).
 
 ```powershell
-# 기준 버전(3시간·12시간) 릴리스 만들기 (한 번만, 약 6분)
+# 원천 데이터 받기 (한 번만, 약 1.6GB, gh 로그인 필요, 약 1분 소요)
+gh release download mlops-data-v1 --dir ml/data/interim
+
+# 기준 버전(3시간·12시간) 릴리스 만들기 (한 번만, 약 6분 소요)
 python ml/scripts/01_train.py --save-fold-cache-dir outputs/fold_cache --evaluate
 python ml/scripts/02_evaluate.py --fold-cache-dir outputs/fold_cache --with-ci --out-json outputs/eval.json
 python ml/scripts/04_export_for_db.py --fold-cache-dir outputs/fold_cache --out-dir outputs/db_export
@@ -131,14 +140,13 @@ curl.exe http://localhost:8000/health/db
 
 ## 6. 종료 / 초기화
 
-| 목적                                | 명령                       |
-| ----------------------------------- | -------------------------- |
-| 잠시 중지 (데이터 유지)             | `docker compose stop`    |
-| 다시 시작                           | `docker compose start`   |
-| 컨테이너 삭제 (데이터 유지)         | `docker compose down`    |
-| **DB 데이터까지 완전 초기화** | `docker compose down -v` |
+| 목적           | 명령                     |
+| -------------- | ------------------------ |
+| 잠시 중지      | `docker compose stop`  |
+| 다시 시작      | `docker compose start` |
+| 컨테이너 삭제  | `docker compose down`  |
 
-> `down -v`는 저장된 DB 데이터가 모두 삭제됩니다.
+> 로컬 DB는 메모리(tmpfs)에 있어 **중지·삭제하면 DB 데이터가 모두 사라집니다.** 다시 띄우면 빈 테이블로 시작하므로 [4-1](#4-1-모델-버전-데이터-적재)의 적재 명령을 다시 실행하세요. 로컬은 DB 볼륨이 없어 `docker compose down -v`도 `down`과 같습니다(배포용 `docker-compose.prod.yml`만 named volume 사용).
 
 ## 7. 트러블슈팅
 
@@ -148,6 +156,7 @@ curl.exe http://localhost:8000/health/db
 | `port is already allocated` / `bind: address already in use` | 포트 충돌 → `.env`의 `DB_PORT` 또는 `API_PORT` 변경 후 `docker compose up -d`        |
 | 변수가 비어 있다는 경고, DB 접속 실패                            | `.env` 파일이 없음/오타 → 3단계 다시 진행                                                  |
 | `/health/db`가 503                                             | DB가 아직 기동 중이면 잠시 후 재시도. `docker compose logs db`로 확인                       |
-| `.env`의 비밀번호를 바꿨는데 DB 접속 실패                      | 기존 볼륨에 이전 비밀번호가 남아 있음 → `docker compose down -v` 후 다시 `up -d --build` |
+| `/api/tools` 등이 503 `predictions 데이터가 없습니다`          | 모델 버전 데이터를 아직 적재하지 않은 정상 상태 → [4-1](#4-1-모델-버전-데이터-적재) 적재 명령 실행 |
+| `.env` 값을 바꿨는데 반영되지 않음                              | `docker compose up -d`로 컨테이너를 다시 만들어야 반영됨 (DB는 빈 상태로 다시 만들어지므로 4-1 적재 다시 실행) |
 | `conda activate wafers`가 안 됨                                | PowerShell 대신 Anaconda Prompt 사용, 또는 `conda init powershell` 후 터미널 재시작         |
 | 라이브러리 import 오류                                           | `conda env update -f environment.yml --prune` 후 VS Code 인터프리터가 `wafers`인지 확인   |
