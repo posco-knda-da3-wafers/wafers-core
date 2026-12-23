@@ -93,7 +93,10 @@ docker compose ps
 DB 는 빈 테이블로 뜹니다. 예측·경보는 `outputs/releases/<버전>/` 릴리스를 적재해야 화면에 나옵니다(형식: [MLOPS_RELEASE.md](MLOPS_RELEASE.md)).
 
 ```powershell
-# 기준 버전(3시간·12시간) 릴리스 만들기 (한 번만, 약 6분)
+# 원천 데이터 받기 (한 번만, 약 1.6GB, gh 로그인 필요, 약 1분 소요)
+gh release download mlops-data-v1 --dir ml/data/interim
+
+# 기준 버전(3시간·12시간) 릴리스 만들기 (한 번만, 약 6분 소요)
 python ml/scripts/01_train.py --save-fold-cache-dir outputs/fold_cache --evaluate
 python ml/scripts/02_evaluate.py --fold-cache-dir outputs/fold_cache --with-ci --out-json outputs/eval.json
 python ml/scripts/04_export_for_db.py --fold-cache-dir outputs/fold_cache --out-dir outputs/db_export

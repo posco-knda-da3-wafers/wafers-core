@@ -7,12 +7,13 @@
 1. **패키지 설치**: 저장소 루트에서 `pip install -r requirements.txt`
 2. **모델 및 원천 데이터 준비** (`outputs/`, `ml/data/`는 `.gitignore` 대상):
    - GitHub Release `model-cooling_3h12h_v1.0` 의 `cooling_3h12h_v1.0.tar.gz` → `bundle/` 내용을 `outputs/models/` 로
-   - 팀 공유 드라이브의 `interim_raw.zip` → `ml/data/interim/` (학습·평가·DB CSV 재생성 시 필요)
+   - GitHub Release `mlops-data-v1` 의 장비 parquet 20개 + `faults.parquet` + `manifest.json` (약 1.6GB) → `ml/data/interim/` (학습·평가·DB CSV 재생성 시 필요 → 약 1분 소요)
    ```powershell
+   # gh CLI 로그인 필요 (gh auth login)
    gh release download model-cooling_3h12h_v1.0 --pattern cooling_3h12h_v1.0.tar.gz --dir outputs/release_dist
    tar -xzf outputs/release_dist/cooling_3h12h_v1.0.tar.gz -C outputs/releases
    Copy-Item -Recurse outputs/releases/cooling_3h12h_v1.0/bundle outputs/models
-   Expand-Archive -Path interim_raw.zip -DestinationPath ml/data/interim -Force
+   gh release download mlops-data-v1 --dir ml/data/interim
    ```
 3. **환경변수 (선택)**: 기본 경로(`outputs/models`, `outputs/models/preprocessors`) 외 다른 폴더를 쓸 때만 지정합니다.
    ```powershell
