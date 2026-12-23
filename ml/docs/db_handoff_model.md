@@ -1,7 +1,7 @@
 # 모델 → DB 핸드오프 명세서 (`cooling_3h12h_v1.0`, `D0` 18피처+무가중)
 
 > **기준 모델**: `cooling_3h12h_v1.0` (P1 3h / P2 12h, `D0` 18피처, 불균형처리 `none`, 4초 HF 제외)
-> **실제 DB 스키마**: 현재 운영 스키마는 `db/sql/*.sql`·[`db/docs/erd.md`](../../db/docs/erd.md) 가 기준이다. 아래 2장의 테이블 제안(`model_registry`, `evaluation_metrics` 등)은 설계 단계 명세로, 실제 테이블 이름·컬럼과 다를 수 있다.
+> **실제 DB 스키마**: 현재 운영 스키마는 `db/sql/*.sql` 이 기준이다(관계도: [루트 README의 ERD](../../README.md#db-구조)). 아래 2장의 테이블 제안(`model_registry`, `evaluation_metrics` 등)은 설계 단계 명세로, 실제 테이블 이름·컬럼과 다를 수 있다.
 > **구현 패키지**: `ml/scripts/` (라이브러리: `config`, `data`, `features`, `model`, `alarm`, `explain`, `evaluate`, `streaming` · 실행 스크립트: `01_train.py`, `02_evaluate.py`, `03_predict.py`, `04_export_for_db.py`)
 > **DB 기준 스키마**: `db/sql/001_schema.sql` (PostgreSQL + TimescaleDB)
 > **산출물 경로**: `outputs/models/` (모델·manifest·전처리기), `outputs/db_export/` (DB 적재용 CSV 4종), `outputs/releases/<버전>/` (적재 단위 릴리스)
