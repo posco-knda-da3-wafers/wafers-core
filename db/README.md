@@ -22,8 +22,7 @@ db/
 │   ├── feature_subsystem_mapping.sql  # feature_subsystem_mapping (버전별, 모델 묶음의 매핑 CSV)
 │   ├── logs.sql                       # logs (원천 센서 로그, 테이블만 생성)
 │   ├── model_deployments.sql          # model_deployments: 설비별 "언제 어느 버전이 활성"이었는지 (운영 이력)
-│   ├── model_events.sql               # model_events: 등록·판정·전환 감사 이력 (추가만)
-│   └── tools.sql                      # tools 단독 정의 (compose에 마운트되지 않음, core.sql과 같은 정의)
+│   └── model_events.sql               # model_events: 등록·판정·전환 감사 이력 (추가만)
 └── ci/make_seed.py                    # CI 용 더미 모델 릴리스(outputs/releases/ci_dummy_v1.0) 생성
 ```
 

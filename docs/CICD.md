@@ -2,7 +2,9 @@
 
 ## 흐름
 ```
-feat/* → main PR      → CI(ci.yml): API 이미지 빌드 + compose 문법 검증
+feat/* → main PR      → CI(ci.yml): API 이미지 빌드 + compose 문법 검증 + pytest(api/tests)
+                                         → 더미 릴리스 적재·멱등성 확인 → DB 통합 테스트(버전 합성·전환·롤백)
+                                         → API 스모크(summary·tools 200) → 고압 규칙 경보 회귀 확인
 main 머지(push)       → 배포(deploy.yml): EC2 SSH → 코드 갱신 → compose up -d --build → /health/db 확인
                                          → DB 가 비어 있으면 outputs/releases 의 모든 모델 릴리스 적재
                                          └ 실패 시 이전 커밋으로 자동 롤백, 워크플로는 실패로 표시

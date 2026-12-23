@@ -94,6 +94,9 @@ outputs/
 자세한 설치와 실행 예시는 [ml/README.md](../ml/README.md)를 참고하세요.
 
 ```powershell
+# 원천 데이터 받기 (한 번만, 약 1.6GB, gh 로그인 필요) — ml/data/interim/ 에 장비 parquet 20개 + faults + manifest
+gh release download mlops-data-v1 --dir ml/data/interim
+
 # (선택) 모델을 직접 새로 학습할 때만 실행 — 이미 outputs/models/에 모델 묶음을 두었으면 생략 가능
 python ml/scripts/01_train.py
 
