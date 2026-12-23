@@ -671,7 +671,7 @@ def load_or_build_fold_frames(
             f"  - 누락된 캐시: {', '.join(missing_cache)}\n"
             f"  - 확인한 interim 경로: {src_interim}\n"
             "해결 방법:\n"
-            "  1) 팀 공유 드라이브의 interim_raw.zip을 ml/data/interim/ 에 압축 해제 후 다시 실행하거나\n"
+            "  1) gh release download mlops-data-v1 --dir ml/data/interim 으로 원천 데이터를 받은 뒤 다시 실행하거나\n"
             "  2) python ml/scripts/01_train.py --interim-dir ml/data/interim 로 폴드 캐시를 먼저 생성하세요."
         )
 

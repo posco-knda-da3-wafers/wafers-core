@@ -1,9 +1,9 @@
 # 모델 → DB 핸드오프 명세서 (`cooling_3h12h_v1.0`, `D0` 18피처+무가중)
 
 > **기준 모델**: `cooling_3h12h_v1.0` (P1 3h / P2 12h, `D0` 18피처, 불균형처리 `none`, 4초 HF 제외)
-> **실제 DB 스키마**: 현재 운영 스키마는 `db/sql/*.sql`·[`db/docs/erd.md`](../../db/docs/erd.md) 가 기준이다. 아래 2장의 테이블 제안(`model_registry`, `evaluation_metrics` 등)은 설계 단계 명세로, 실제 테이블 이름·컬럼과 다를 수 있다.
+> **실제 DB 스키마**: 현재 운영 스키마는 `db/sql/*.sql` 이 기준이다(관계도: [루트 README의 ERD](../../README.md#db-구조)). 아래 2장의 테이블 제안(`model_registry`, `evaluation_metrics` 등)은 설계 단계 명세로, 실제 테이블 이름·컬럼과 다를 수 있다.
 > **구현 패키지**: `ml/scripts/` (라이브러리: `config`, `data`, `features`, `model`, `alarm`, `explain`, `evaluate`, `streaming` · 실행 스크립트: `01_train.py`, `02_evaluate.py`, `03_predict.py`, `04_export_for_db.py`)
-> **DB 기준 스키마**: `db/sql/001_schema.sql` (PostgreSQL + TimescaleDB)
+> **DB 기준 스키마**: `db/sql/*.sql` (PostgreSQL 16, TimescaleDB 미사용 — 실행 순서는 [db/README.md](../../db/README.md))
 > **산출물 경로**: `outputs/models/` (모델·manifest·전처리기), `outputs/db_export/` (DB 적재용 CSV 4종), `outputs/releases/<버전>/` (적재 단위 릴리스)
 
 ---
@@ -53,7 +53,7 @@
 > - `drift_vs_post_reset`: 직전 `source_reset` 이후 최소 24h 경과 및 리셋 직후 24h 내 식각 행 `>= 100`개 충족 시 `mean_6h(FLOWCOOLPRESSURE) - reset_24h_baseline` (미충족 시 NULL).
 
 ### 1-3. 고장 이력 원천 테이블 (`fault_events`)
-`D0`의 **고장 이력 8피처**(SHAP 비중 75.4%)와 고압 **`R4`** 규칙, 그리고 `R2` 공백 계산 시 "고장 유발 정지 제외"를 위해 아래 테이블이 필수적이다 (`ml/data/interim/faults.parquet` 기반).
+`D0`의 **고장 이력 8피처**(SHAP 비중 약 75%)와 고압 **`R4`** 규칙, 그리고 `R2` 공백 계산 시 "고장 유발 정지 제외"를 위해 아래 테이블이 필수적이다 (`ml/data/interim/faults.parquet` 기반).
 
 | 컬럼명 | 타입 | 제약 | 설명 / 예시값 |
 |---|---|---|---|
@@ -363,21 +363,21 @@
 | **P0** | **독립 네이티브 모델 로더 & XGB `iteration_range`** | **구현 완료** | `ml/scripts/model.py` (`D0EnsembleModel.load`), `01_train.py`, `03_predict.py`. 18개 네이티브 모델 로드 시 XGB `iteration_range=(0, bi+1)` 및 3폴드 입력 강제, 기준 산출물 대비 `<= 2.98e-08` 일치. |
 | **P0** | **실시간 10분 스트리밍 워커 (`ToolStreamState`)** | **구현 완료** | `ml/scripts/streaming.py` (`StreamingWorker`). 3폴드 D0 18피처 증분 계산, `t<=last_checkpoint_ts` 멱등 `skip`, 재시작 24h 워밍업 미충족 시 발령 차단(`require_warmup`/`warmup_window_start_ts`), 전역 `bigint` `alarm_id` 시퀀스 주입 지원. |
 | **P1** | **프로덕션 근사 앙상블 TreeSHAP 서비스** | **구현 완료** | `ml/scripts/explain.py` (`EnsembleTreeSHAPExplainer`, `to_alarm_causes_records`). 3폴드 네이티브 모델 직접 계산. |
-| **P1** | **운영 상태머신 · R2/R4 · 테스트 DB 백필 익스포터** | **구현 완료** | `ml/scripts/alarm.py` (`AlarmState` JSON 직렬화·되감기 금지·`parent_alarm_id`), `ml/scripts/04_export_for_db.py` — 70~100% 테스트 구간 CSV 4종(`predictions.csv` 377,421행, `alarms.csv` 431행, `alarm_causes.csv` 7,758행, `alarm_state_final.csv` 20행) 출력 및 `001_schema.sql` CHECK 전수 통과. |
-| **P2** | **운영 DB 적재 파이프라인 · 드리프트 감시** | **운영 잔여** | 실제 DB 서버에 `04_export_for_db.py` 출력 적재 및 실시간 스트리밍 DB 어댑터(`SELECT ... FOR UPDATE`, `nextval('alarms_alarm_id_seq')`) 연결, 주간 FA/wk·피처 결측률 모니터링, `maintenance_feedback` 재학습 환류. |
+| **P1** | **운영 상태머신 · R2/R4 · 테스트 DB 백필 익스포터** | **구현 완료** | `ml/scripts/alarm.py` (`AlarmState` JSON 직렬화·되감기 금지·`parent_alarm_id`), `ml/scripts/04_export_for_db.py` — 70~100% 테스트 구간 CSV 4종(`predictions.csv` 378,861행, `alarms.csv` 565행, `alarm_causes.csv` 10,170행, `alarm_state_final.csv` 20행) 출력 및 `db/sql` CHECK 전수 통과. |
+| **P2** | **운영 DB 적재 파이프라인 · 드리프트 감시** | **부분 완료** | 구현: `04_export_for_db.py` 출력을 릴리스로 묶어 DB 적재(`api/app/jobs/load_release.py`, SHA256 검증·한 트랜잭션), 주간 FA/wk·센서 PSI·입력 품질 감시(`ml/mlops/monitor.py`). 미구현: 실시간 스트리밍 DB 어댑터(`SELECT ... FOR UPDATE`, `nextval('alarms_alarm_id_seq')`), 정비 기록(`maintenance_records`) 재학습 환류. |
 
 ---
 
-## 5. DB 연동 결정 사항 (`db/sql/001_schema.sql` 기준)
+## 5. DB 연동 결정 사항 (`db/sql/*.sql` 기준)
 
 ### 5-1. 확정 완료 항목
-1. **RDBMS / 시계열 엔진**: **PostgreSQL + TimescaleDB** 확정 (`predictions` 7일 단위 hypertable, `JSONB`, 행 잠금 지원).
+1. **RDBMS**: **PostgreSQL 16** 단독 (`JSONB`, 행 잠금 지원). 설계 단계에서 검토한 TimescaleDB hypertable은 도입하지 않음 — 시험 구간 예측이 약 38만 행 규모라 일반 테이블 + `(tool_id, checkpoint_sec)`·`checkpoint_sec` 인덱스로 충분.
 2. **시각 컬럼 규약**: 익명 정수 초(`checkpoint_sec` / `fired_sec BIGINT >= 0`)와 합성 표시 시각 `phm_ts(sec) = TIMESTAMPTZ '2000-01-01 00:00:00+00' + sec * INTERVAL '1 second'` 병행 저장 및 `CHECK` 강제 확정.
 3. **경보 ID 규약**: `alarms.alarm_id` (`BIGSERIAL`), `parent_alarm_id` (`BIGINT`), `alarm_state.active_alarm_id` (`BIGINT`), `alarm_causes.alarm_id` (`BIGINT`) — 전역 양의 정수 시퀀스로 통일(`streaming.py`의 `alarm_id_generator` 및 `04_export_for_db.py` 1-based 전역 ID 정합).
-4. **백필(70~100%) Export 및 `alarm_causes` 저장 범위**: `ml/scripts/04_export_for_db.py`로 오경보 포함 전 431건 발령과 전 경보 18피처 TreeSHAP(7,758행, `direction`/`rank_in_group`/`abs_share_pct` CHECK 충족), `alarm_state_final.csv`(20대) 생성 완료.
+4. **백필(70~100%) Export 및 `alarm_causes` 저장 범위**: `ml/scripts/04_export_for_db.py`로 오경보 포함 전 565건 발령과 전 경보 18피처 TreeSHAP(10,170행, `direction`/`rank_in_group`/`abs_share_pct` CHECK 충족), `alarm_state_final.csv`(20대) 생성 완료.
 
 ### 5-2. 운영 단계 정책 확인 남음
 1. **실시간 스트리밍 전환 범위**: 대시보드 백필 데모 이후 10분 주기 준실시간 워커(`streaming.py`)를 DB 트랜잭션·메시지 큐와 어떤 주기로 연동할지.
 2. **고압 `R2`/`R4` 알림 채널 정책**: `predictions.r2_triggered`/`r4_triggered` 플래그 기록 외에 `alarms` 적재 시 재가동 1건당 쿨다운(기본 12h) 알림 정책 확정.
 3. **`predictions.features_snapshot_json` 저장 범위**: 전 체크포인트 저장 vs 발령 시점만 저장(용량 절감) 선택.
-4. **운영점 프리셋(`FA_1.5` vs 가변)**: 대시보드에서 운영점 스윕 프리셋(`FA_0.5`~`FA_4.0`) 전환 UI를 노출할지, `FA_1.5_balanced` 단일 고정으로 운영할지.
+4. ~~**운영점 프리셋(`FA_1.5` vs 가변)**~~ → **해결**: 12/7 현업 피드백으로 운영점을 주 2.0회(`FA_2.0`) 단일 고정으로 확정 (P1 0.081336 / P2 0.127950). 다른 허용량이 필요하면 재학습 없이 임계값만 바꿔 맞춘다.

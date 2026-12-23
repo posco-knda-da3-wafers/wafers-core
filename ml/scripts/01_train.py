@@ -9,7 +9,7 @@
 
 [실행 전 준비]
 - `ml/data/interim/` 폴더에 장비 parquet 20개 + `faults.parquet` + `manifest.json`
-  (팀 공유 드라이브의 `interim_raw.zip` 압축 해제)
+  (GitHub Release에서 받기: `gh release download mlops-data-v1 --dir ml/data/interim`)
 
 [실행 방법] (저장소 루트 `wafers-core/`에서 둘 중 하나 선택)
   # 방법 1 (기본 · 처음 실행): 원천 parquet에서 피처 생성 + 18모델 학습 + 폴드 캐시 저장
