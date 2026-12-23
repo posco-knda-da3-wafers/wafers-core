@@ -23,3 +23,7 @@ matplotlib==3.11.2
 seaborn==0.13.2
 notebook==7.6.5
 ipykernel==7.4.0
+
+# --- Test (로컬 pytest 전용, Docker 이미지에는 불포함) ---
+pytest==9.2.0
+httpx==0.29.0   # FastAPI TestClient (api/tests)

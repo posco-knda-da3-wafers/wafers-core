@@ -223,21 +223,28 @@ copy .env.example .env                # DB 비밀번호·포트 설정 (커밋 �
 docker compose up -d --build
 curl.exe http://localhost:8000/health/db   # 결과 : {"status":"ok","database":"connected"}
 ```
-DB는 빈 테이블로 출력 · 화면에 예측·경보가 나오려면 모델 릴리스를 적재 필수 → [SETUP 4-1](docs/SETUP.md#4-1-모델-버전-데이터-적재)
+- 처음 띄운 DB는 테이블만 있고 데이터가 비어 있어 `/api/tools` · `/api/fleet/summary` · `/api/v1/ops/kpi`는 `503 "predictions 데이터가 없습니다"`로 응답 (오류가 아닌 정상 상태)
+- 예측·경보를 조회하려면 모델 릴리스를 적재 → [SETUP 4-1](docs/SETUP.md#4-1-모델-버전-데이터-적재)을 따르면 릴리스 생성·적재까지 **약 6분** 소요 (원천 데이터 다운로드 시간 별도)
 
 ### 3. 모델 학습·평가·추론
-모델 묶음은 GitHub Release `model-cooling_3h12h_v1.0`에서 다운로드 가능 — [ML 안내](ml/README.md#설치-3단계) 참고
+원천 데이터는 GitHub Release `mlops-data-v1`, 모델 묶음은 `model-cooling_3h12h_v1.0`에서 다운로드 가능 — [ML 안내](ml/README.md#설치-3단계) 참고
 ```powershell
-python ml/scripts/01_train.py              # 18모델 학습 (모델 묶음을 받았으면 생략)
-python ml/scripts/02_evaluate.py --with-ci # 시험 구간 성능 + 95% CI
-python ml/scripts/03_predict.py --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run
-python ml/scripts/04_export_for_db.py --out-dir outputs/db_export
+gh release download mlops-data-v1 --dir ml/data/interim   # 원천 데이터 22개 파일 (약 1.6GB, gh 로그인 필요)
+
+python ml/scripts/01_train.py              # 18모델 학습 (약 5분, 모델 묶음을 받았으면 생략)
+python ml/scripts/02_evaluate.py --with-ci # 시험 구간 성능 + 95% CI (약 30초)
+python ml/scripts/03_predict.py --fold-cache-dir outputs/fold_cache --out-dir outputs/inference_run   # 약 40초
+python ml/scripts/04_export_for_db.py --out-dir outputs/db_export   # 약 20초
 ```
 
 ### 4. 테스트
 ```powershell
 python -m pytest -q ml/tests   # ML·MLOps 단위 테스트 (오프라인)
-python -m pytest -q api/tests  # 적재기·전환 API (WAFERS_TEST_DATABASE_URL 필요)
+python -m pytest -q api/tests  # 적재기·전환 API (DB 통합 테스트 7건은 아래 주소가 없으면 생략)
+
+# DB 통합 테스트까지 실행 — 2단계 DB가 떠 있는 상태에서 .env의 계정·포트로 지정 (임시 DB를 만들고 끝나면 삭제)
+$env:WAFERS_TEST_DATABASE_URL="postgresql://<POSTGRES_USER>:<POSTGRES_PASSWORD>@127.0.0.1:<DB_PORT>/<POSTGRES_DB>"
+python -m pytest -q api/tests
 ```
 
 ---
